@@ -1,0 +1,60 @@
+# Tareas de clientes (go-task). Carga plataforma/.env y versions.env (repo hermano ../plataforma).
+version: "3"
+
+dotenv: ["../plataforma/.env", "../plataforma/versions.env"]
+
+vars:
+  SVC: clientes
+  # Montaje para contenedores de herramientas: sisventas-v2/ completo (go.mod: replace => ../libs-go).
+  RAIZ: "{{.ROOT_DIR}}/.."
+  GOCACHE_VOL: -v sv-gomodcache:/go/pkg/mod -v sv-gobuildcache:/root/.cache/go-build
+
+tasks:
+  default:
+    cmds: [task --list]
+    silent: true
+
+  build:
+    desc: Compila todo
+    cmds: [go build ./...]
+
+  test:
+    desc: "Pruebas unitarias (sin Docker). Una sola: task test -- -run TestNuevoPing ./internal/dominio"
+    cmds: ["go test -short {{if .CLI_ARGS}}{{.CLI_ARGS}}{{else}}./...{{end}}"]
+
+  test:integracion:
+    desc: Todas las pruebas, incluidas las de integración (Testcontainers; requiere Docker)
+    cmds: [go test -count=1 ./...]
+
+  test:race:
+    desc: Pruebas con -race en contenedor (en Windows no hay gcc de 64 bits)
+    cmds:
+      - >-
+        docker run --rm -v "{{.RAIZ}}:/w" {{.GOCACHE_VOL}}
+        -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal
+        -e GOFLAGS=-buildvcs=false -e CGO_ENABLED=1 -w /w/{{.SVC}} {{.SV_IMG_GO_TEST}} go test -race -count=1 ./...
+
+  lint:
+    desc: golangci-lint (contenedor) + gofmt
+    cmds:
+      - >-
+        docker run --rm -v "{{.RAIZ}}:/w" {{.GOCACHE_VOL}} -v sv-golangcicache:/root/.cache/golangci-lint
+        -e GOFLAGS=-buildvcs=false -w /w/{{.SVC}} {{.SV_IMG_GOLANGCI}} golangci-lint run ./...
+
+  sqlc:
+    desc: Regenera internal/adaptadores/pg/sqlc desde queries/ y migrations/ (contenedor)
+    cmds:
+      - docker run --rm -v "{{.ROOT_DIR}}:/src" -w /src {{.SV_IMG_SQLC}} generate
+
+  up:
+    desc: Construye y levanta el servicio en el stack local (requiere `task up` en plataforma)
+    cmds: ['task -d ../plataforma servicio:up SVC={{.SVC}}']
+
+  logs:
+    desc: Logs del contenedor
+    interactive: true
+    cmds: ['docker logs -f --tail 200 sisventas-v2-{{.SVC}}-1']
+
+  e2e:
+    desc: "Punta a punta por Traefik: HTTP → outbox → NATS → consumidor, traza en Tempo y p95 del outbox"
+    cmds: [go test -tags e2e -count=1 -v ./test/e2e]

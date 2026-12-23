@@ -1,0 +1,18 @@
+# sqlc (design §6): `task sqlc` regenera internal/adaptadores/pg/sqlc (versionado).
+# Las consultas de queries/ corren dentro de datos.InTenantTx: RLS filtra por tenant.
+version: "2"
+sql:
+  - engine: postgresql
+    schema: migrations        # goose: sqlc ignora las secciones Down
+    queries: queries
+    gen:
+      go:
+        package: sqlc
+        out: internal/adaptadores/pg/sqlc
+        sql_package: pgx/v5
+        emit_empty_slices: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: timestamptz
+            go_type: time.Time

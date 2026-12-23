@@ -1,0 +1,20 @@
+# golangci-lint v2 (task lint, en contenedor; versión en plataforma/versions.env).
+version: "2"
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - contextcheck
+    - errorlint
+    - gosec
+    - noctx
+    - rowserrcheck
+    - sqlclosecheck
+    - unconvert
+  exclusions:
+    generated: lax
+    rules:
+      - path: _test\.go
+        linters: [gosec, noctx, bodyclose] # los helpers cierran el cuerpo con t.Cleanup
+formatters:
+  enable: [gofmt, goimports]

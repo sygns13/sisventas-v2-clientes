@@ -1,0 +1,7 @@
+.git
+.github
+test
+*.md
+Taskfile.yml
+compose.*.yaml
+.env*
