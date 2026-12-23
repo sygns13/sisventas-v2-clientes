@@ -146,8 +146,7 @@ func (s *Servicio) CambiarEstado(ctx context.Context, actor Actor, id uuid.UUID,
 	})
 }
 
-// PorDocumento busca por tipo y número, activo o no (L2). La expone el
-// subgrafo (T7).
+// PorDocumento busca por tipo y número, activo o no.
 func (s *Servicio) PorDocumento(ctx context.Context, d dominio.Documento) (res dominio.Cliente, err error) {
 	err = s.repo.EnTx(ctx, func(tx Tx) error {
 		res, err = tx.ClientePorDocumento(ctx, d.Normalizar())

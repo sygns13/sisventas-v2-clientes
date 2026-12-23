@@ -1,0 +1,15 @@
+# Subgrafo FALSO de 09-ventas (05-clientes design §3.3), solo con lo que extiende de Cliente.
+extend schema @link(url: "https://specs.apollo.dev/federation/v2.5", import: ["@key", "@external"])
+
+type Cliente @key(fields: "id") {
+  id: ID! @external
+  ultimosComprobantes(limite: Int = 5): [ComprobanteResumen!]!
+  ultimaCompra: Date
+}
+
+type ComprobanteResumen {
+  id: ID!
+  numero: String!
+}
+
+scalar Date

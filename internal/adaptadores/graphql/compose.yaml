@@ -1,0 +1,8 @@
+# Entrada de `task gql:componer` (wgc router compose, ADR-008; 13 T1): composición offline del subgrafo
+# con el SDL de la copia versionada. El supergrafo real lo arma graphql-router (13 T2/T3).
+version: 1
+subgraphs:
+  - name: clientes
+    routing_url: http://clientes:8080/graphql
+    schema:
+      file: ../../../contratos/graphql/clientes.graphql

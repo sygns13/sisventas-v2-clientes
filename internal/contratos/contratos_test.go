@@ -13,7 +13,7 @@ const (
 	dirContratos = "../../../contratos/eventos"
 )
 
-var copias = map[string]Copia{"eventos": Eventos}
+var copias = map[string]Copia{"eventos": Eventos, "proto": Proto, "graphql": GraphQL}
 
 // Las copias versionadas cumplen su manifiesto.
 func TestCopiaVerificada(t *testing.T) {

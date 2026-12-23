@@ -1,0 +1,4 @@
+38c386484525565cf254fed6facbfd5cbbf49d9ad4eaa75b769eebc838c9cf24  ../../contratos/graphql/clientes.graphql
+79ccec783010e6de9103a0166ec16dcf1e8c2a98069cca51392ab397283f3ba0  testdata/federacion/ventas.graphql
+c9c0d246ac70f1dd0d5c537798e610865e8eaf8aa3b7291dacbbc8d47413911d  testdata/federacion/compose.yaml
+a371be823877d77a39f4bbae9c8f0d08ab54eaf1e19219453a4664d20f8f90c9  testdata/federacion/supergrafo.json

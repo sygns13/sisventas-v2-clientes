@@ -1,6 +1,7 @@
 # Política rol → permisos de clientes (ADR-019; libs-go/auth.Politica).
 # Fuente: 02-identidad requirements §5.1 y 05 requirements §5.1 (P-CLI-03 aprobada, R376).
-# Las cuentas de servicio del gRPC interno (design §3.2) se agregan en T7.
+# Cuentas de servicio (gRPC interno, design §3.2; T7): por azp (R121). svc-facturacion no va: toma el adquirente
+# de ComprobanteEmitido, no de una réplica (design §4), y son datos personales.
 roles:
   empresa-owner: [clientes:leer, clientes:editar, clientes:credito]
   empresa-admin: [clientes:leer, clientes:editar, clientes:credito]
@@ -8,3 +9,7 @@ roles:
   cajero: [clientes:leer, clientes:editar]
   almacenero: [clientes:leer]
   reportes-lectura: [clientes:leer]
+servicios:
+  svc-migracion: [clientes:replica-leer, clientes:snapshots, clientes:snapshots-todos]
+  svc-ventas: [clientes:replica-leer, clientes:snapshots]
+  svc-reportes: [clientes:replica-leer, clientes:snapshots]

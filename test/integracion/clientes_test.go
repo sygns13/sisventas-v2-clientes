@@ -26,14 +26,13 @@ import (
 	"github.com/sygns13/sisventas-v2-libs-go/httpx"
 	"github.com/sygns13/sisventas-v2-libs-go/idem"
 	"github.com/sygns13/sisventas-v2-libs-go/obs"
-	"github.com/sygns13/sisventas-v2-libs-go/tenant"
 	"github.com/sygns13/sisventas-v2-libs-go/testkit"
 
+	graphqlapi "github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/graphql"
 	httpapi "github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/http"
 	"github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/pg"
 	"github.com/sygns13/sisventas-v2-clientes/internal/aplicacion"
 	"github.com/sygns13/sisventas-v2-clientes/internal/contratos"
-	"github.com/sygns13/sisventas-v2-clientes/internal/dominio"
 	"github.com/sygns13/sisventas-v2-clientes/internal/permisos"
 )
 
@@ -105,6 +104,7 @@ func (a *api) montar(t *testing.T, opciones ...aplicacion.Opcion) {
 		Autenticacion: auth.HTTPMiddleware(v),
 		Idempotencia:  idem.Middleware(a.app, idem.Opciones{}),
 		Clientes:      a.srv,
+		GraphQL:       graphqlapi.Handler(aplicacion.NuevasConsultas(pg.NuevoLector(a.app))),
 	}))
 }
 
@@ -378,7 +378,8 @@ func TestClientes_Validacion(t *testing.T) {
 }
 
 // Contraparte v2 de los escenarios de caracterización de T1
-// (caracterizacion/escenarios/clientes; ADR-016). El 7 (listado) va en T7.
+// (caracterizacion/escenarios/clientes; ADR-016). El 7 está en
+// TestGraphQL_Busqueda.
 func TestCaracterizacion_Contrapartes(t *testing.T) {
 	a := nuevaAPI(t)
 	tA, tB := testkit.TenantA, testkit.TenantB
@@ -425,17 +426,15 @@ func TestCaracterizacion_Contrapartes(t *testing.T) {
 	t.Run("6 cliente-getbydoc: igual, ahora por tipo y número (L2)", func(t *testing.T) {
 		carne, dni := a.crearOK(t, tA, doc("4", "70000061")), a.crearOK(t, tA, doc("1", "70000061"))
 		buscar := func(tid uuid.UUID, tipo, numero string) string {
-			c, err := a.srv.PorDocumento(tenant.With(t.Context(), tid), dominio.Documento{Tipo: tipo, Numero: numero})
-			if err != nil {
-				return err.Error()
-			}
-			return c.ID.String()
+			id, _ := campo(a.gql(t, a.token(tid, "vendedor"), `query($t: ID!, $n: String!) { clientePorDocumento(tipoDocumento: $t, numero: $n) { id } }`,
+				obj{"t": tipo, "n": numero}), "clientePorDocumento", "id").(string)
+			return id
 		}
 		if buscar(tA, "4", "70000061") != carne || buscar(tA, "1", " 7000 0061") != dni {
 			t.Fatal("no distingue el tipo")
 		}
 		for _, x := range []string{buscar(tA, "7", "70000061"), buscar(tB, "1", "70000061")} {
-			if x != dominio.ErrNoEncontrado.Error() {
+			if x != "" {
 				t.Fatal(x)
 			}
 		}

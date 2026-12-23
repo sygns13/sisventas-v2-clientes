@@ -1,0 +1,10 @@
+# Reglas por defecto + falso positivo acotado.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "supergrafo.json de wgc: upstreamSchema.key y las claves de stringStorage son SHA-1 del SDL, no secretos"
+condition = "AND"
+paths = ['''(^|/)supergrafo\.json$''']
+regexTarget = "secret"
+regexes = ['''^[0-9a-f]{40}$''']

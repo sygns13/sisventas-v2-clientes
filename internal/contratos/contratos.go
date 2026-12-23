@@ -5,8 +5,10 @@
 //     clientes/ y los que consume de caja/) en contratos/eventos/. Las pruebas de contrato de eventos
 //     validan contra esta copia, así que corren también en la CI del servicio
 //     (donde no está el repo contratos).
-//
-// El proto y el SDL se agregan en T7.
+//   - Proto: contratos/proto/sv/clientes/v1 en contratos/proto/, la fuente de
+//     los stubs del gRPC interno (task proto:gen, T7).
+//   - GraphQL: contratos/graphql/clientes.graphql en contratos/graphql/, el
+//     esquema del subgrafo (task gql:gen, T7).
 package contratos
 
 import (
@@ -44,6 +46,18 @@ type Copia struct {
 var Eventos = Copia{
 	Nombre: "esquemas", Sync: "task contratos:sync", Sufijo: ".schema.json",
 	Incluir: []string{"_comun/", "_tipos/clientes.v1.schema.json", "clientes/", "caja/SaldoClienteActualizado.v1.schema.json"},
+}
+
+// Proto: el gRPC interno (design §3.2).
+var Proto = Copia{
+	Nombre: "proto", Sync: "task contratos:sync", Sufijo: ".proto",
+	Incluir: []string{"sv/clientes/v1/"},
+}
+
+// GraphQL: el SDL del subgrafo de lectura (design §3.3, ADR-008).
+var GraphQL = Copia{
+	Nombre: "SDL", Sync: "task contratos:sync", Sufijo: ".graphql",
+	Incluir: []string{"clientes.graphql"},
 }
 
 func (c Copia) incluido(rel string) bool {

@@ -1,0 +1,12 @@
+# Entrada de `task gql:componer`: Clientes (copia del contrato) con un subgrafo falso de 09.
+# La prueba reemplaza cada routing_url por el servidor que levanta.
+version: 1
+subgraphs:
+  - name: clientes
+    routing_url: http://clientes:8080/graphql
+    schema:
+      file: ../../../../contratos/graphql/clientes.graphql
+  - name: ventas
+    routing_url: http://ventas:8080/graphql
+    schema:
+      file: ./ventas.graphql

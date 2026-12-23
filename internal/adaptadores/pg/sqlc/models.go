@@ -56,9 +56,9 @@ type Cliente struct {
 	ActualizadoEn         time.Time
 	CreadoPor             pgtype.Text
 	ActualizadoPor        pgtype.Text
-	Busqueda              interface{}
 	CondicionConsultarEn  pgtype.Timestamptz
 	CondicionIntentos     int16
+	TextoBusqueda         string
 }
 
 type TareasDiaria struct {

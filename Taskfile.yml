@@ -8,6 +8,11 @@ vars:
   # Montaje para contenedores de herramientas: sisventas-v2/ completo (go.mod: replace => ../libs-go).
   RAIZ: "{{.ROOT_DIR}}/.."
   GOCACHE_VOL: -v sv-gomodcache:/go/pkg/mod -v sv-gobuildcache:/root/.cache/go-build
+  # Plugins de task proto:gen (protoc-gen-go = versión de google.golang.org/protobuf en go.mod).
+  PROTOC_GEN_GO: v1.36.12
+  PROTOC_GEN_GO_GRPC: v1.6.2
+  # CLI de Cosmo (13 T1; igual que contratos)
+  WGC: 0.136.6
 
 tasks:
   default:
@@ -55,12 +60,39 @@ tasks:
     cmds: [go test -count=1 ./internal/catalogos]
 
   contratos:sync:
-    desc: "Copia los JSON Schema de los eventos de Clientes y del saldo de Caja (../contratos/eventos → contratos/eventos) con manifiesto SHA-256"
+    desc: "Copia los JSON Schema de los eventos de Clientes y del saldo de Caja, el proto y el SDL del subgrafo (../contratos/{eventos,proto,graphql} → contratos/) con manifiesto SHA-256"
     cmds: [go run ./cmd/contratos]
 
   contratos:verificar:
-    desc: Copia de esquemas contra su manifiesto e igual a contratos (si está el repo)
-    cmds: [go test -count=1 ./internal/contratos]
+    desc: Copias de esquemas, proto y SDL contra su manifiesto e iguales a contratos (si está el repo); stubs gRPC y código GraphQL al día
+    cmds: [go test -count=1 ./internal/contratos ./internal/adaptadores/grpc/pb ./internal/adaptadores/graphql/generado]
+
+  gql:gen:
+    desc: Regenera el subgrafo GraphQL (internal/adaptadores/graphql/generado y las firmas de *.resolvers.go) desde contratos/graphql con gqlgen (go tool)
+    dir: internal/adaptadores/graphql
+    cmds: [go tool gqlgen generate --config gqlgen.yml]
+
+  gql:componer:
+    desc: "Composición offline con wgc (ADR-008; Node ≥ 22): el subgrafo solo → bin/supergrafo.json, y con un falso de 09 → test/integracion/testdata/federacion/supergrafo.json (versionado)"
+    env:
+      DISABLE_UPDATE_CHECK: "true"
+      COSMO_TELEMETRY_DISABLED: "true"
+    cmds:
+      - mkdir -p bin
+      - npx --yes wgc@{{.WGC}} router compose -i internal/adaptadores/graphql/compose.yaml -o bin/supergrafo.json
+      - npx --yes wgc@{{.WGC}} router compose -i test/integracion/testdata/federacion/compose.yaml -o test/integracion/testdata/federacion/supergrafo.json
+      - go test -count=1 -run TestSupergrafoAlDia ./test/integracion -sellar
+
+  proto:gen:
+    desc: Regenera los stubs gRPC (internal/adaptadores/grpc/pb) desde contratos/proto con buf y plugins locales (contenedor)
+    cmds:
+      - >-
+        docker run --rm -v "{{.ROOT_DIR}}:/src" {{.GOCACHE_VOL}} -v sv-gobin:/go/bin -e GOFLAGS=-buildvcs=false -w /src {{.SV_IMG_GO}}
+        sh -c "go install github.com/bufbuild/buf/cmd/buf@v{{.SV_BUF}} &&
+        go install google.golang.org/protobuf/cmd/protoc-gen-go@{{.PROTOC_GEN_GO}} &&
+        go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@{{.PROTOC_GEN_GO_GRPC}} &&
+        rm -rf internal/adaptadores/grpc/pb/sv && buf generate &&
+        cp contratos/proto/MANIFIESTO.sha256 internal/adaptadores/grpc/pb/PROTO.sha256"
 
   up:
     desc: Construye y levanta el servicio y el simulador de consulta de RUC en el stack local (requiere `task up:identidad` en plataforma; o todo junto con `task up:clientes` allí)
