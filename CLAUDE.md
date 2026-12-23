@@ -4,27 +4,33 @@ Guía para Claude Code en este repo. Spec: [`../../.specs/05-clientes/`](../../.
 
 ## Qué es
 
-Servicio Go `clientes` de la v2: REST bajo `/api/clientes` detrás de Traefik, PostgreSQL propio (database `clientes`, RLS por tenant), eventos por outbox → NATS (stream `CLIENTES`). Trae el *walking skeleton* `pings` (POST/GET + evento `PingRegistrado` + consumidor contador) como ejemplo y prueba de humo: se reemplaza por el dominio real.
+Servicio Go `clientes` de la v2, dueño del adquirente: identidad tributaria y contacto, condición SUNAT, línea y bloqueo de crédito, proyección del crédito usado y "Clientes varios". REST bajo `/api/clientes` detrás de Traefik, PostgreSQL propio (database `clientes`, RLS por tenant), eventos por outbox → NATS (stream `CLIENTES`). No es dueño del saldo por cobrar (`10`) ni valida el crédito al vender (`09`). Estado: T3 (esqueleto, esquema, RLS, contratos); registro en T4, crédito en T5, condición SUNAT en T6, GraphQL y gRPC en T7.
 
 ## Comandos
 
 Requisitos: Go 1.26, Docker, `task`; repos hermanos `../libs-go` (go.mod: `replace`) y `../plataforma` (`.env`, `versions.env`, stack local).
 
 - `task build` — `go build ./...`
-- `task test` — unitarias (`go test -short ./...`). **Una sola prueba:** `task test -- -run TestNuevoPing ./internal/dominio` (o `go test -short -run TestRutas ./internal/adaptadores/http`).
-- `task test:integracion` — todas, con PostgreSQL y NATS en Testcontainers (`test/integracion`). `task test:race` — con `-race` en contenedor.
+- `task test` — unitarias (`go test -short ./...`). **Una sola prueba:** `task test -- -run TestMigracionAlDia ./internal/catalogos` (o `go test -short -run TestRutas ./internal/adaptadores/http`).
+- `task test:integracion` — todas, con PostgreSQL en Testcontainers (`test/integracion/esquema_test.go`: RLS A/B, privilegios de `_app`, catálogo 06, restricciones CLI-R1/R4, búsqueda, migraciones que bajan y suben; una tabla nueva con `tenant_id` debe agregarse a `tablasTenant`). Una: `go test -count=1 -run TestRLS_AislamientoEntreTenants ./test/integracion`. `task test:race` — con `-race` en contenedor.
 - `task lint` — golangci-lint en contenedor (`.golangci.yml`); `gofmt -l .`
 - `task sqlc` — regenera `internal/adaptadores/pg/sqlc` desde `queries/*.sql` y `migrations/` (versionar el resultado).
-- `task up` — construye la imagen y levanta el servicio (perfil `servicios`). Antes, en `../plataforma`: `task up`. Logs: `task logs`.
-- `task e2e` — punta a punta por `https://app.sisventas.localhost/api/clientes` con tokens reales del IdP (401 sin token en el borde, RLS entre empresas A y B): outbox → NATS → consumidor, traza en Tempo (Grafana) y p95 del outbox. Requiere en `../identidad` `task up` y `task k6 -- semilla.js` (usuarios sintéticos).
+- `task catalogos:sync` — copia el catálogo 06 de `../contratos/catalogos` a `catalogos/` y regenera `migrations/00002_catalogos.sql`. `task catalogos:verificar` — copia contra su manifiesto, migración al día e igual a contratos (si está el repo).
+- `task -d ../plataforma up:clientes` — infra + observabilidad + identidad y el servicio sano. `task up` (este repo) solo reconstruye el servicio sobre un stack ya levantado. Logs: `task logs`.
+- `task e2e` — por `https://app.sisventas.localhost/api/clientes`: 401 sin token en el borde, token real (VendA) llega al servicio (404 RFC 9457 mientras no haya endpoints) y catálogo cargado en la BD del stack. Requiere la semilla de usuarios (`task k6 -- semilla.js` en `../identidad`). T9 la amplía.
 - `gitleaks detect` — escaneo de secretos.
 
 ## Arquitectura (hexagonal, 01-plataforma design §6)
 
-- `cmd/clientes/main.go`: wiring. Config `SV_*` (`config.Load`) y `SV_IDP_*` (`auth.Config`), `obs.Setup`, verificador JWT (`auth.NewVerifier`; `auth.Check` en `/health/ready`), `datos.Migrate` (rol `_owner`; primero las de plataforma de libs-go), pools `_app` (RLS) y `_relay` (outbox), **dos** conexiones NATS (relay y consumidores, R86), `httpx` + `idem`, `eventos.RunRelay`, consumidores. `clientes salud` = healthcheck (distroless, sin shell).
+- `cmd/clientes/main.go`: wiring. Config `SV_*` (`config.Load`) y `SV_IDP_*` (`auth.Config`), `obs.Setup`, verificador JWT con la política embebida (`auth.Check` en `/health/ready`), `datos.Migrate` (rol `_owner`; primero las de plataforma de libs-go), pools `_app` (RLS) y `_relay` (outbox), conexión NATS del relay (la segunda, de consumidores, R86, llega en T4), `httpx` + `idem`, `eventos.RunRelay`. `clientes salud` = healthcheck (distroless, sin shell).
+- `internal/permisos`: `politica.yaml` (rol → `clientes:leer`, `clientes:editar`, `clientes:credito`; 05 §5.1) y su prueba de la matriz. Las cuentas de servicio del gRPC se agregan en T7.
 - `internal/dominio`: entidades y reglas puras (sin E/S). `internal/aplicacion`: casos de uso y puertos.
-- `internal/adaptadores/http` (paquete `httpapi`): rutas chi, errores RFC 9457 (`problem`). Auth (02-identidad T6, ADR-019): `Opciones.Autenticacion` = `auth.HTTPMiddleware` (obligatorio; valida el JWT aunque la petición no venga por Traefik) + `RequiereEmpresa` (platform-admin y cuentas de servicio sin tenant → 403); el tenant sale del token (`tenant.From`), nunca de `X-Tenant-Id`. Permisos por endpoint: `auth.Require("recurso:accion")` con la política YAML del servicio en `auth.Config.Politica` (el ejemplo `pings` no exige permisos). Pruebas: `libs-go/auth/testkit` (IdP falso + `Suite`). `pg`: puertos con `datos.InTenantTx` + sqlc + `eventos.Enqueue` en la misma tx. `nats`: consumidores (`eventos.Consume`, inbox + efecto en una tx; DLQ `sv.dlq.<durable>`). `grpc`, `graphql`: vacíos hasta que la spec los pida.
-- `migrations/*.sql` (goose, embebidas): tabla de negocio con `tenant_id uuid NOT NULL`, clave con `tenant_id` y `SELECT plataforma.habilitar_rls('tabla');`.
+- `internal/adaptadores/http` (paquete `httpapi`): rutas chi, errores RFC 9457 (`problem`). Auth (02-identidad T6, ADR-019): `Opciones.Autenticacion` = `auth.HTTPMiddleware` (obligatorio; valida el JWT aunque la petición no venga por Traefik) + `RequiereEmpresa` (platform-admin y cuentas de servicio sin tenant → 403); el tenant sale del token (`tenant.From`), nunca de `X-Tenant-Id`. Permisos por endpoint: `auth.Require(permisos.Editar)`. Pruebas: `libs-go/auth/testkit` (IdP falso + `Suite`). `pg`: puertos con `datos.InTenantTx` + sqlc + `eventos.Enqueue` en la misma tx. `nats`: consumidores (`eventos.Consume`, inbox + efecto en una tx; DLQ `sv.dlq.<durable>`). `grpc`, `graphql`: vacíos hasta que la spec los pida.
+- `migrations/*.sql` (goose, embebidas; las de plataforma `outbox`/`inbox`/`idempotencia` vienen de libs-go con historial aparte): `00001_clientes.sql` = design §2 (`pg_trgm`, `unaccent_inmutable()`; RLS en `clientes` y `auditoria_credito`, esta solo alta y con FK compuesta `(tenant_id, cliente_id)`; `cache_contribuyente` y `tipos_documento_identidad` son globales, sin RLS, y el catálogo es de solo lectura para `_app`). `00002_catalogos.sql` = **generada** por `task catalogos:sync` (no editar); una versión nueva del catálogo va en una migración nueva. Todas tienen `Down`.
+- Reglas del esquema que el caso de uso debe respetar: al insertar un documento que no es RUC hay que poner `condicion_sunat = 'NO_APLICA'` (el valor por defecto `DESCONOCIDO` viola `clientes_condicion_sin_ruc`); el formato del número (CLI-R2) **no** se valida en la BD, porque la migración carga inválidos del legado como inactivos: lo valida `libs-go/peru`. "Clientes varios": tipo `0`, número `-`, sin crédito y siempre activo (`clientes_varios_inmutable`).
+- `credito_bloqueado` es solo el bloqueo manual. `bloqueado`, `disponible` y `motivoBloqueo` se derivan (CLI-R3; orden `NO_HABIDO` > `BLOQUEO_MANUAL` > `SIN_LINEA`). El crédito usado también sube `version` (R375).
+- `catalogos/`: copia versionada de `contratos/catalogos` (SUNAT 06, 13 códigos). `internal/catalogos` + `cmd/catalogos`: copia, verificación y generación del SQL.
+- Contratos en `../contratos`: `openapi/clientes.v1.yaml`, `proto/sv/clientes/v1`, `graphql/clientes.graphql`, `eventos/clientes/`.
 - `compose.clientes.yaml`: fragmento incluido por `plataforma/compose.servicios.yaml` (labels de Traefik con `sv-ratelimit@file,sv-forwardauth@file`, en ese orden: `task borde:verificar` en plataforma, R143/R144; redes `sv-edge`/`sv-internal`, DSN y NATS desde `plataforma/.env`, `SV_IDP_ISSUER` público y `SV_IDP_JWKS_URL` interno).
 - `Dockerfile`: multi-stage → distroless `nonroot`; libs-go entra como contexto adicional (`--build-context libs-go=../libs-go`).
 
@@ -32,6 +38,7 @@ Requisitos: Go 1.26, Docker, `task`; repos hermanos `../libs-go` (go.mod: `repla
 
 - No modificar nada fuera de `sisventas-v2/`. El legado (`Angular-Frontend`, `Java-Backend`, `bd`) es solo lectura.
 - Sin secretos en git: `.env`, certificados y llaves en `.gitignore`; `gitleaks detect` limpio. No copiar secretos del legado.
+- Datos personales (documento, nombre, correos, teléfono): nunca en logs ni trazas; las trazas solo llevan `clienteId` (CLI-NF3).
 - E/S no bloqueante, deadlines y cancelación (ADR-007): todo recibe `ctx` y lo respeta. Multiempresa: tenant del token + RLS (ADR-005); nunca filtrar por un tenant del cuerpo.
 - Efectos entre servicios solo por outbox → NATS; consumidores idempotentes (ADR-015).
 - Si una decisión no está en la spec o en una ADR aceptada: detenerse y preguntar.

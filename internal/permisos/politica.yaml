@@ -1,0 +1,10 @@
+# Política rol → permisos de clientes (ADR-019; libs-go/auth.Politica).
+# Fuente: 02-identidad requirements §5.1 y 05 requirements §5.1 (P-CLI-03 aprobada, R376).
+# Las cuentas de servicio del gRPC interno (design §3.2) se agregan en T7.
+roles:
+  empresa-owner: [clientes:leer, clientes:editar, clientes:credito]
+  empresa-admin: [clientes:leer, clientes:editar, clientes:credito]
+  vendedor: [clientes:leer, clientes:editar]
+  cajero: [clientes:leer, clientes:editar]
+  almacenero: [clientes:leer]
+  reportes-lectura: [clientes:leer]

@@ -8,16 +8,63 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type Contadore struct {
-	TenantID uuid.UUID
-	Total    int64
+type AuditoriaCredito struct {
+	ID        uuid.UUID
+	TenantID  uuid.UUID
+	ClienteID uuid.UUID
+	Actor     string
+	Accion    string
+	Antes     []byte
+	Despues   []byte
+	TraceID   pgtype.Text
+	CreadoEn  time.Time
 }
 
-type Ping struct {
-	TenantID     uuid.UUID
-	ID           uuid.UUID
-	Mensaje      string
-	RegistradoEn time.Time
+type CacheContribuyente struct {
+	Ruc          string
+	Datos        []byte
+	ConsultadoEn time.Time
+}
+
+type Cliente struct {
+	ID                    uuid.UUID
+	TenantID              uuid.UUID
+	TipoDocumento         string
+	NumeroDocumento       string
+	Nombre                string
+	NombreComercial       pgtype.Text
+	Direccion             pgtype.Text
+	Ubigeo                pgtype.Text
+	Correos               []string
+	Telefono              pgtype.Text
+	EsClientesVarios      bool
+	CondicionSunat        string
+	EstadoContribuyente   pgtype.Text
+	CondicionConsultadaEn pgtype.Timestamptz
+	CondicionFuente       pgtype.Text
+	LineaCredito          pgtype.Numeric
+	CreditoBloqueado      bool
+	CreditoUsado          pgtype.Numeric
+	CreditoUsadoVersion   int64
+	Activo                bool
+	Version               int32
+	LegacyID              pgtype.Int4
+	CreadoEn              time.Time
+	ActualizadoEn         time.Time
+	CreadoPor             pgtype.Text
+	ActualizadoPor        pgtype.Text
+	Busqueda              interface{}
+}
+
+type TiposDocumentoIdentidad struct {
+	Codigo      string
+	Abreviatura string
+	Descripcion string
+	LongitudMin pgtype.Int2
+	LongitudMax pgtype.Int2
+	SoloDigitos bool
+	Activo      bool
 }
