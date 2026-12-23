@@ -98,11 +98,16 @@ tasks:
     desc: Construye y levanta el servicio y el simulador de consulta de RUC en el stack local (requiere `task up:identidad` en plataforma; o todo junto con `task up:clientes` allí)
     cmds: ['task -d ../plataforma servicio:up SVC="{{.SVC}} simulador-ruc"']
 
+  snapshots:
+    desc: "Encola ClientesSnapshot (todos o los -tenant) dentro del contenedor del servicio (sesión platform-admin): task snapshots [-- -tenant <uuid>]"
+    interactive: true
+    cmds: ['docker exec -it sisventas-v2-{{.SVC}}-1 /{{.SVC}} snapshots {{.CLI_ARGS}}']
+
   logs:
     desc: Logs del contenedor
     interactive: true
     cmds: ['docker logs -f --tail 200 sisventas-v2-{{.SVC}}-1']
 
   e2e:
-    desc: "Punta a punta por Traefik: 401 en el borde, alta, modificación, desactivación y condición SUNAT (simulador) con token real, eventos en NATS (T9 la amplía)"
-    cmds: [go test -tags e2e -count=1 -v ./test/e2e]
+    desc: "Punta a punta contra el stack: borde, cliente y sus eventos, flujo del vendedor (RUC → condición SUNAT → GraphQL) y snapshots. Una: task e2e -- -run TestE2E_Flujo"
+    cmds: ['go test -tags e2e -count=1 -v {{.CLI_ARGS}} ./test/e2e']

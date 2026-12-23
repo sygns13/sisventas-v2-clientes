@@ -8,6 +8,10 @@
 //
 //	clientes          sirve
 //	clientes salud    GET /health/ready local (healthcheck del contenedor distroless)
+//	clientes snapshots [-tenant <uuid>]...
+//	                  encola ClientesSnapshot (sin -tenant, de todos). Pide la sesión de un platform-admin
+//	                  (libs-go/auth/sesion). Dentro del contenedor: task snapshots.
+//	                  Salida: 0 encolados, 1 error, 3 tenant desconocido (no encola ninguno)
 package main
 
 import (
@@ -68,6 +72,9 @@ type Config struct {
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "salud" {
 		os.Exit(salud())
+	}
+	if len(os.Args) > 1 && os.Args[1] == "snapshots" {
+		os.Exit(correrSnapshots(os.Args[2:]))
 	}
 	if err := run(); err != nil {
 		slog.Error("terminó con error", slog.Any("error", err))
