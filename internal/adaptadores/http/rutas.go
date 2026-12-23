@@ -1,6 +1,6 @@
 // Package httpapi expone los comandos REST del servicio
 // (contratos/openapi/clientes.v1.yaml, design §3.1) con errores RFC 9457.
-// Los endpoints llegan en T4, T5 y T6.
+// Las rutas de crédito llegan en T5 y las de condición SUNAT en T6.
 package httpapi
 
 import (
@@ -8,36 +8,66 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/sygns13/sisventas-v2-libs-go/auth"
 	"github.com/sygns13/sisventas-v2-libs-go/problem"
+
+	"github.com/sygns13/sisventas-v2-clientes/internal/permisos"
 )
 
 // Prefijo de las rutas detrás de Traefik (PathPrefix /api/clientes).
 const Prefijo = "/api/clientes"
 
-// Opciones de las rutas.
+const rutaClientes = "/clientes"
+
+// Opciones de las rutas (todas obligatorias).
 type Opciones struct {
-	// Autenticacion: auth.HTTPMiddleware(verificador) (obligatorio). Valida
-	// el JWT aunque la petición no venga por Traefik (ADR-019) y deja el
-	// tenant del token en el contexto.
+	// Autenticacion: auth.HTTPMiddleware(verificador). Valida el JWT aunque la
+	// petición no venga por Traefik (ADR-019) y deja el tenant del token en el
+	// contexto. La política va en el verificador (permisos.Politica()).
 	Autenticacion func(http.Handler) http.Handler
 	// Idempotencia: middleware Idempotency-Key (idem.Middleware) para las altas.
 	Idempotencia func(http.Handler) http.Handler
+	// Clientes: casos de uso (aplicacion.NuevoServicio).
+	Clientes Clientes
 }
 
 // Rutas registra las rutas del servicio en r (httpx.NewServer). Todo lo que
-// cuelga de Prefijo exige JWT válido y empresa activa (RequiereEmpresa).
+// cuelga de Prefijo exige JWT válido y empresa activa (RequiereEmpresa),
+// incluso las rutas inexistentes (404) y los métodos no admitidos (405).
 func Rutas(opt Opciones) func(r chi.Router) {
-	if opt.Autenticacion == nil {
+	switch {
+	case opt.Autenticacion == nil:
 		panic("httpapi: falta Opciones.Autenticacion (auth.HTTPMiddleware)")
+	case opt.Idempotencia == nil:
+		panic("httpapi: falta Opciones.Idempotencia (idem.Middleware)")
+	case opt.Clientes == nil:
+		panic("httpapi: falta Opciones.Clientes (aplicacion.NuevoServicio)")
 	}
+	h := handlers{cli: opt.Clientes}
 	return func(r chi.Router) {
 		r.Route(Prefijo, func(r chi.Router) {
 			r.Use(opt.Autenticacion, RequiereEmpresa)
-			// Sin endpoints todavía: cualquier ruta autenticada responde 404. Ruta
-			// comodín (no r.NotFound, que chi atiende sin pasar por los middlewares).
-			r.HandleFunc("/*", func(w http.ResponseWriter, r *http.Request) {
+			// Antes de las subrutas: chi copia el manejador a los subrouters.
+			r.MethodNotAllowed(metodoNoAdmitido)
+
+			// Sin DELETE (CLI-R5): 405.
+			r.Route(rutaClientes, func(r chi.Router) {
+				r.Use(auth.Require(permisos.Editar))
+				r.With(opt.Idempotencia).Post("/", h.crear)
+				r.Put("/{id}", h.modificar)
+				r.Post("/{id}/activar", h.estado(true))
+				r.Post("/{id}/desactivar", h.estado(false))
+			})
+
+			// En el subrouter de Prefijo, chi atiende NotFound después de sus
+			// middlewares: una ruta desconocida también exige token.
+			r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 				problem.Write(w, r, problem.NotFound("Recurso no encontrado."))
 			})
 		})
 	}
+}
+
+func metodoNoAdmitido(w http.ResponseWriter, r *http.Request) {
+	problem.Write(w, r, problem.New(http.StatusMethodNotAllowed, "Método no admitido en este recurso."))
 }

@@ -1,9 +1,14 @@
 package httpapi_test
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/sygns13/sisventas-v2-libs-go/auth"
 	authkit "github.com/sygns13/sisventas-v2-libs-go/auth/testkit"
@@ -11,46 +16,197 @@ import (
 	"github.com/sygns13/sisventas-v2-libs-go/testkit"
 
 	httpapi "github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/http"
+	"github.com/sygns13/sisventas-v2-clientes/internal/aplicacion"
+	"github.com/sygns13/sisventas-v2-clientes/internal/dominio"
+	"github.com/sygns13/sisventas-v2-clientes/internal/permisos"
 )
 
-// Todo lo que cuelga de /api/clientes exige JWT válido y empresa activa,
-// aunque aún no haya endpoints (T4 a T6).
-func TestRutas_AutenticacionAntesQueNada(t *testing.T) {
+// doble de los casos de uso: devuelve err y recuerda la última llamada.
+type doble struct {
+	err     error
+	actor   aplicacion.Actor
+	version int
+	datos   dominio.DatosCliente
+	activo  bool
+	n       int
+}
+
+func (d *doble) Crear(_ context.Context, a aplicacion.Actor, x dominio.DatosCliente) (dominio.Cliente, error) {
+	d.actor, d.datos, d.n = a, x, d.n+1
+	return dominio.NuevoCliente(uuid.MustParse(idFijo), x), d.err
+}
+
+func (d *doble) Modificar(_ context.Context, a aplicacion.Actor, id uuid.UUID, v int, x dominio.DatosCliente) (dominio.Cliente, error) {
+	d.actor, d.version, d.datos, d.n = a, v, x, d.n+1
+	c := dominio.NuevoCliente(id, x)
+	c.Version = v + 1
+	return c, d.err
+}
+
+func (d *doble) CambiarEstado(_ context.Context, a aplicacion.Actor, _ uuid.UUID, activo bool) error {
+	d.actor, d.activo, d.n = a, activo, d.n+1
+	return d.err
+}
+
+const (
+	idFijo = "01938f00-0000-7000-8000-0000000c0042"
+	cuerpo = `{"tipoDocumento":"1","numeroDocumento":"12345678","nombre":"Ana"}`
+)
+
+func sinIdem(h http.Handler) http.Handler { return h }
+
+func montar(t *testing.T) (*doble, *authkit.IdP, http.Handler) {
+	t.Helper()
 	idp := authkit.NuevoIdP(t)
-	v, err := auth.NewVerifier(t.Context(), idp.Config())
+	cfg := idp.Config()
+	cfg.Politica = permisos.Politica()
+	v, err := auth.NewVerifier(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := httpx.Handler(httpx.Config{}, httpapi.Rutas(httpapi.Opciones{Autenticacion: auth.HTTPMiddleware(v)}))
+	d := &doble{}
+	return d, idp, httpx.Handler(httpx.Config{}, httpapi.Rutas(httpapi.Opciones{
+		Autenticacion: auth.HTTPMiddleware(v), Idempotencia: sinIdem, Clientes: d,
+	}))
+}
 
+func pedir(t *testing.T, h http.Handler, metodo, ruta, token, cuerpo string, cab ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), metodo, httpapi.Prefijo+ruta, strings.NewReader(cuerpo))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for i := 0; i+1 < len(cab); i += 2 {
+		req.Header.Set(cab[i], cab[i+1])
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// Todo lo que cuelga de /api/clientes exige JWT válido, empresa activa y, en
+// los comandos, clientes:editar; también lo inexistente (404) y lo no admitido (405).
+func TestRutas_Acceso(t *testing.T) {
+	d, idp, h := montar(t)
+	usuario := func(rol string) string { return idp.Firmar(idp.Usuario(testkit.TenantA, rol)) }
 	for nombre, c := range map[string]struct {
-		token string
-		want  int
+		metodo, ruta, token string
+		want                int
 	}{
-		"sin token":           {"", http.StatusUnauthorized},
-		"clave no publicada":  {idp.FirmarNoPublicada(idp.Usuario(testkit.TenantA, "vendedor")), http.StatusUnauthorized},
-		"platform-admin":      {idp.Firmar(idp.Plataforma()), http.StatusForbidden},
-		"usuario con empresa": {idp.Firmar(idp.Usuario(testkit.TenantA, "empresa-admin")), http.StatusNotFound},
+		"sin token":              {"POST", "/clientes", "", 401},
+		"sin token, inexistente": {"GET", "/nada", "", 401},
+		"clave no publicada":     {"POST", "/clientes", idp.FirmarNoPublicada(idp.Usuario(testkit.TenantA, "vendedor")), 401},
+		"platform-admin":         {"POST", "/clientes", idp.Firmar(idp.Plataforma()), 403},
+		"almacenero":             {"POST", "/clientes", usuario("almacenero"), 403},
+		"reportes":               {"POST", "/clientes/" + idFijo + "/desactivar", usuario("reportes-lectura"), 403},
+		"vendedor":               {"POST", "/clientes", usuario("vendedor"), 201},
+		"cajero":                 {"POST", "/clientes", usuario("cajero"), 201},
+		"inexistente":            {"GET", "/nada", usuario("vendedor"), 404},
+		"lectura por REST":       {"GET", "/clientes", usuario("vendedor"), 405},
+		"nada se borra (CLI-R5)": {"DELETE", "/clientes/" + idFijo, usuario("empresa-owner"), 405},
 	} {
 		t.Run(nombre, func(t *testing.T) {
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, httpapi.Prefijo+"/clientes", nil)
-			if c.token != "" {
-				req.Header.Set("Authorization", "Bearer "+c.token)
-			}
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			if rec.Code != c.want {
-				t.Fatalf("estado %d, se esperaba %d: %s", rec.Code, c.want, rec.Body)
+			d.n = 0
+			if rec := pedir(t, h, c.metodo, c.ruta, c.token, cuerpo); rec.Code != c.want || (d.n == 1) != (c.want == 201) {
+				t.Fatalf("estado %d (%d llamadas), se esperaba %d: %s", rec.Code, d.n, c.want, rec.Body)
 			}
 		})
 	}
 }
 
-func TestRutas_SinAutenticacionEntraEnPanico(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("se esperaba pánico sin Opciones.Autenticacion")
-		}
-	}()
-	httpapi.Rutas(httpapi.Opciones{})
+func TestRutas_Peticion(t *testing.T) {
+	d, idp, h := montar(t)
+	vend, adm := idp.Firmar(idp.Usuario(testkit.TenantA, "vendedor")), idp.Firmar(idp.Usuario(testkit.TenantA, "empresa-admin"))
+	uno := "/clientes/" + idFijo
+
+	rec := pedir(t, h, "POST", "/clientes", vend, cuerpo)
+	if rec.Header().Get("Location") != httpapi.Prefijo+uno || rec.Header().Get("ETag") != `"1"` || d.actor.Credito || d.actor.Sub == "" {
+		t.Fatalf("%v %+v", rec.Header(), d.actor)
+	}
+	rec = pedir(t, h, "PUT", uno, adm, cuerpo, "If-Match", `"3"`)
+	if rec.Code != 200 || rec.Header().Get("ETag") != `"4"` || d.version != 3 || !d.actor.Credito {
+		t.Fatalf("%d %v %+v", rec.Code, rec.Header(), d)
+	}
+	if rec = pedir(t, h, "POST", uno+"/activar", vend, ""); rec.Code != 204 || !d.activo {
+		t.Fatal(rec.Code, d.activo)
+	}
+	if rec = pedir(t, h, "POST", uno+"/desactivar", vend, ""); rec.Code != 204 || d.activo {
+		t.Fatal(rec.Code, d.activo)
+	}
+
+	d.n = 0
+	for nombre, c := range map[string]struct {
+		metodo, ruta, cuerpo, ifMatch string
+		want                          int
+		contiene                      string
+	}{
+		"JSON roto":              {"POST", "/clientes", `{`, "", 400, ""},
+		"dos objetos":            {"POST", "/clientes", cuerpo + cuerpo, "", 400, ""},
+		"sin obligatorios":       {"POST", "/clientes", `{}`, "", 422, "numeroDocumento"},
+		"tenant en el cuerpo":    {"POST", "/clientes", `{"empresaId":1}`, "", 422, `"empresaId"`},
+		"crédito en el cuerpo":   {"POST", "/clientes", `{"credito":{}}`, "", 422, `"credito"`},
+		"tipo de dato":           {"POST", "/clientes", `{"correos":[1]}`, "", 422, `"correos"`},
+		"cuerpo enorme":          {"POST", "/clientes", `{"nombre":"` + strings.Repeat("a", 70<<10) + `"}`, "", 413, ""},
+		"PUT sin If-Match":       {"PUT", uno, cuerpo, "", 400, "If-Match"},
+		"If-Match sin comillas":  {"PUT", uno, cuerpo, "3", 400, "If-Match"},
+		"id que no es UUID":      {"PUT", "/clientes/33", cuerpo, `"1"`, 404, ""},
+		"estado con id inválido": {"POST", "/clientes/33/activar", "", "", 404, ""},
+	} {
+		t.Run(nombre, func(t *testing.T) {
+			var cab []string
+			if c.ifMatch != "" {
+				cab = []string{"If-Match", c.ifMatch}
+			}
+			rec := pedir(t, h, c.metodo, c.ruta, vend, c.cuerpo, cab...)
+			if rec.Code != c.want || !strings.Contains(rec.Body.String(), c.contiene) || rec.Header().Get("Content-Type") != "application/problem+json" {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+	if d.n != 0 {
+		t.Fatalf("%d peticiones inválidas llegaron al caso de uso", d.n)
+	}
+}
+
+// Errores de dominio → RFC 9457.
+func TestRutas_Errores(t *testing.T) {
+	d, idp, h := montar(t)
+	tok := idp.Firmar(idp.Usuario(testkit.TenantA, "vendedor"))
+	for nombre, c := range map[string]struct {
+		err         error
+		want        int
+		tiene, noHa string
+	}{
+		"validación":       {dominio.Validacion("numeroDocumento", "El RUC no es válido."), 422, "El RUC no es válido.", "clienteId"},
+		"duplicado":        {&dominio.ErrDocumentoDuplicado{ClienteID: uuid.MustParse(idFijo)}, 422, `"clienteId":"` + idFijo + `"`, ""},
+		"duplicado sin id": {&dominio.ErrDocumentoDuplicado{}, 422, "Ya existe un cliente con ese documento.", "clienteId"},
+		"inmutable":        {dominio.ErrInmutable, 422, "Cliente inmutable", `"errors"`},
+		"sin crédito":      {dominio.ErrRequiereCredito, 403, "permiso de crédito", ""},
+		"no encontrado":    {dominio.ErrNoEncontrado, 404, "", ""},
+		"versión":          {dominio.ErrVersion, 412, "", ""},
+		"interno":          {errors.New("detalle interno"), 500, "", "detalle interno"},
+	} {
+		t.Run(nombre, func(t *testing.T) {
+			d.err = c.err
+			rec := pedir(t, h, "PUT", "/clientes/"+idFijo, tok, cuerpo, "If-Match", `"1"`)
+			if rec.Code != c.want || !strings.Contains(rec.Body.String(), c.tiene) || c.noHa != "" && strings.Contains(rec.Body.String(), c.noHa) {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
+func TestRutas_OpcionesObligatorias(t *testing.T) {
+	for i, opt := range []httpapi.Opciones{
+		{}, {Autenticacion: sinIdem}, {Autenticacion: sinIdem, Idempotencia: sinIdem},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("caso %d: se esperaba pánico", i)
+				}
+			}()
+			httpapi.Rutas(opt)
+		}()
+	}
 }

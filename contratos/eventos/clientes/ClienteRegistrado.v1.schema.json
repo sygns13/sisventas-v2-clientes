@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ClienteRegistrado v1",
+  "description": "Alta de un cliente (H-CLI-01) o de Clientes varios (H-CLI-04). Estado completo. Subject NATS: sv.clientes.cliente_registrado.v1. Productor: clientes. Sobre subject = id del cliente; aggregateversion = version del cliente (05-clientes design §4).",
+  "allOf": [
+    {
+      "$ref": "../_comun/sobre.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "source": {
+      "const": "/sisventas/clientes"
+    },
+    "type": {
+      "const": "pe.sisventas.clientes.ClienteRegistrado.v1"
+    },
+    "data": {
+      "$ref": "../_tipos/clientes.v1.schema.json#/$defs/Cliente",
+      "properties": {
+        "activo": {
+          "const": true
+        }
+      }
+    }
+  }
+}

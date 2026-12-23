@@ -7,10 +7,11 @@ Generado desde `plataforma/templates/go-service`.
 ```
 task -d ../plataforma up:clientes   # infra + identidad + servicio
 task test                           # unitarias
-task test:integracion               # esquema, RLS, privilegios y catálogo 06 (Testcontainers)
-task e2e                            # borde (401), token real → servicio, catálogo cargado
+task test:integracion               # HTTP, consumidor, esquema y RLS (Testcontainers)
+task e2e                            # por Traefik: alta, modificación, desactivación y eventos
 task catalogos:sync                 # copia ../contratos/catalogos y regenera la migración de datos
+task contratos:sync                 # copia los JSON Schema de eventos de ../contratos
 ```
 
-API: `https://app.sisventas.localhost/api/clientes` (contrato en `contratos/openapi/clientes.v1.yaml`; endpoints desde T4).
+API: `https://app.sisventas.localhost/api/clientes` (contrato en `contratos/openapi/clientes.v1.yaml`; crédito en T5, condición SUNAT en T6).
 Guía de desarrollo: [CLAUDE.md](CLAUDE.md).
