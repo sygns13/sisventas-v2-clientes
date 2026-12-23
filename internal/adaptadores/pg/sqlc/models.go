@@ -57,6 +57,13 @@ type Cliente struct {
 	CreadoPor             pgtype.Text
 	ActualizadoPor        pgtype.Text
 	Busqueda              interface{}
+	CondicionConsultarEn  pgtype.Timestamptz
+	CondicionIntentos     int16
+}
+
+type TareasDiaria struct {
+	Nombre    string
+	UltimoDia pgtype.Date
 }
 
 type TiposDocumentoIdentidad struct {

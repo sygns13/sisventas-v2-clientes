@@ -15,7 +15,14 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY --from=libs-go . /src/libs-go/
 COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -ldflags="-s -w" -o /out/clientes ./cmd/clientes
+    go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/clientes ./cmd/simulador-ruc
+
+# Solo local (compose: target simulador): la imagen del servicio es la última etapa y no lo incluye.
+FROM ${SV_IMG_DISTROLESS} AS simulador
+COPY --from=build /out/simulador-ruc /simulador-ruc
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/simulador-ruc"]
 
 FROM ${SV_IMG_DISTROLESS}
 COPY --from=build /out/clientes /clientes

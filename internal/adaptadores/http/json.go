@@ -16,6 +16,7 @@ import (
 
 	"github.com/sygns13/sisventas-v2-libs-go/problem"
 
+	"github.com/sygns13/sisventas-v2-clientes/internal/aplicacion"
 	"github.com/sygns13/sisventas-v2-clientes/internal/dominio"
 )
 
@@ -92,7 +93,7 @@ func idRecurso(r *http.Request) (uuid.UUID, error) {
 
 func etag(version int) string { return fmt.Sprintf("%q", strconv.Itoa(version)) }
 
-// escribirJSON responde v con ETag de la versión.
+// escribirJSON responde v con ETag de la versión; sin él si version es 0.
 func escribirJSON(w http.ResponseWriter, r *http.Request, estado, version int, v any) {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -100,7 +101,9 @@ func escribirJSON(w http.ResponseWriter, r *http.Request, estado, version int, v
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("ETag", etag(version))
+	if version != 0 {
+		w.Header().Set("ETag", etag(version))
+	}
 	w.WriteHeader(estado)
 	if _, err := w.Write(b); err != nil {
 		slog.DebugContext(r.Context(), "escribir respuesta", slog.Any("error", err))
@@ -126,6 +129,18 @@ func escribirError(w http.ResponseWriter, r *http.Request, err error) {
 		p := problem.New(http.StatusUnprocessableEntity, "\"Clientes varios\" no se puede modificar ni desactivar.")
 		p.Title = "Cliente inmutable"
 		problem.Write(w, r, p)
+	case errors.Is(err, dominio.ErrNoEsRUC):
+		p := problem.New(http.StatusUnprocessableEntity, "Solo los clientes con RUC tienen condición SUNAT.")
+		p.Title = "El documento no es un RUC"
+		problem.Write(w, r, p)
+	case errors.Is(err, aplicacion.ErrNoFigura):
+		problem.Write(w, r, problem.NotFound("El RUC no figura en el padrón de SUNAT."))
+	case errors.Is(err, aplicacion.ErrSinProveedor):
+		problem.Write(w, r, problem.New(http.StatusServiceUnavailable,
+			"La consulta de RUC no está configurada: registre los datos a mano."))
+	case errors.Is(err, aplicacion.ErrProveedor), errors.Is(err, aplicacion.ErrProveedorEnPausa):
+		problem.Write(w, r, problem.New(http.StatusServiceUnavailable,
+			"La consulta de RUC no está disponible: registre los datos a mano o reintente en unos minutos."))
 	case errors.Is(err, dominio.ErrRequiereCredito):
 		problem.Write(w, r, problem.Forbidden(
 			"El cliente tiene línea de crédito: cambiar su documento requiere el permiso de crédito."))

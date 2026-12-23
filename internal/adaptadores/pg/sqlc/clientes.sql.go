@@ -16,7 +16,7 @@ const clienteParaActualizar = `-- name: ClienteParaActualizar :one
 
 SELECT id, tipo_documento, numero_documento, nombre, nombre_comercial, direccion, ubigeo, correos, telefono,
        es_clientes_varios, condicion_sunat, estado_contribuyente, condicion_consultada_en, condicion_fuente,
-       linea_credito, credito_bloqueado, credito_usado, credito_usado_version, activo, version
+       condicion_consultar_en, condicion_intentos, linea_credito, credito_bloqueado, credito_usado, credito_usado_version, activo, version
   FROM clientes
  WHERE id = $1
    FOR UPDATE
@@ -37,6 +37,8 @@ type ClienteParaActualizarRow struct {
 	EstadoContribuyente   pgtype.Text
 	CondicionConsultadaEn pgtype.Timestamptz
 	CondicionFuente       pgtype.Text
+	CondicionConsultarEn  pgtype.Timestamptz
+	CondicionIntentos     int16
 	LineaCredito          pgtype.Numeric
 	CreditoBloqueado      bool
 	CreditoUsado          pgtype.Numeric
@@ -65,6 +67,8 @@ func (q *Queries) ClienteParaActualizar(ctx context.Context, id uuid.UUID) (Clie
 		&i.EstadoContribuyente,
 		&i.CondicionConsultadaEn,
 		&i.CondicionFuente,
+		&i.CondicionConsultarEn,
+		&i.CondicionIntentos,
 		&i.LineaCredito,
 		&i.CreditoBloqueado,
 		&i.CreditoUsado,
@@ -78,7 +82,7 @@ func (q *Queries) ClienteParaActualizar(ctx context.Context, id uuid.UUID) (Clie
 const clientePorDocumento = `-- name: ClientePorDocumento :one
 SELECT id, tipo_documento, numero_documento, nombre, nombre_comercial, direccion, ubigeo, correos, telefono,
        es_clientes_varios, condicion_sunat, estado_contribuyente, condicion_consultada_en, condicion_fuente,
-       linea_credito, credito_bloqueado, credito_usado, credito_usado_version, activo, version
+       condicion_consultar_en, condicion_intentos, linea_credito, credito_bloqueado, credito_usado, credito_usado_version, activo, version
   FROM clientes
  WHERE tipo_documento = $1 AND numero_documento = $2
 `
@@ -103,6 +107,8 @@ type ClientePorDocumentoRow struct {
 	EstadoContribuyente   pgtype.Text
 	CondicionConsultadaEn pgtype.Timestamptz
 	CondicionFuente       pgtype.Text
+	CondicionConsultarEn  pgtype.Timestamptz
+	CondicionIntentos     int16
 	LineaCredito          pgtype.Numeric
 	CreditoBloqueado      bool
 	CreditoUsado          pgtype.Numeric
@@ -129,6 +135,8 @@ func (q *Queries) ClientePorDocumento(ctx context.Context, arg ClientePorDocumen
 		&i.EstadoContribuyente,
 		&i.CondicionConsultadaEn,
 		&i.CondicionFuente,
+		&i.CondicionConsultarEn,
+		&i.CondicionIntentos,
 		&i.LineaCredito,
 		&i.CreditoBloqueado,
 		&i.CreditoUsado,
@@ -145,8 +153,9 @@ UPDATE clientes
        nombre_comercial = $4, direccion = $5, ubigeo = $6, correos = $7,
        telefono = $8, condicion_sunat = $9, estado_contribuyente = $10,
        condicion_consultada_en = $11, condicion_fuente = $12,
-       activo = $13, version = $14, actualizado_en = now(), actualizado_por = $15
- WHERE id = $16
+       condicion_consultar_en = $13, condicion_intentos = $14,
+       activo = $15, version = $16, actualizado_en = now(), actualizado_por = $17
+ WHERE id = $18
 `
 
 type GuardarClienteParams struct {
@@ -162,13 +171,15 @@ type GuardarClienteParams struct {
 	EstadoContribuyente   pgtype.Text
 	CondicionConsultadaEn pgtype.Timestamptz
 	CondicionFuente       pgtype.Text
+	CondicionConsultarEn  pgtype.Timestamptz
+	CondicionIntentos     int16
 	Activo                bool
 	Version               int32
 	Actor                 pgtype.Text
 	ID                    uuid.UUID
 }
 
-// Sin el crédito: solo datos, condición, estado y versión.
+// Sin el crédito: solo datos, condición (con su consulta pendiente), estado y versión.
 func (q *Queries) GuardarCliente(ctx context.Context, arg GuardarClienteParams) (int64, error) {
 	result, err := q.db.Exec(ctx, guardarCliente,
 		arg.TipoDocumento,
@@ -183,6 +194,8 @@ func (q *Queries) GuardarCliente(ctx context.Context, arg GuardarClienteParams) 
 		arg.EstadoContribuyente,
 		arg.CondicionConsultadaEn,
 		arg.CondicionFuente,
+		arg.CondicionConsultarEn,
+		arg.CondicionIntentos,
 		arg.Activo,
 		arg.Version,
 		arg.Actor,
@@ -252,24 +265,30 @@ func (q *Queries) GuardarSaldo(ctx context.Context, arg GuardarSaldoParams) (int
 
 const insertarCliente = `-- name: InsertarCliente :exec
 INSERT INTO clientes (id, tenant_id, tipo_documento, numero_documento, nombre, nombre_comercial, direccion, ubigeo,
-                      correos, telefono, condicion_sunat, creado_por, actualizado_por)
+                      correos, telefono, condicion_sunat, estado_contribuyente, condicion_consultada_en, condicion_fuente,
+                      condicion_consultar_en, creado_por, actualizado_por)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-        $9, $10, $11, $12, $12)
+        $9, $10, $11, $12, $13, $14,
+        $15, $16, $16)
 `
 
 type InsertarClienteParams struct {
-	ID              uuid.UUID
-	TenantID        uuid.UUID
-	TipoDocumento   string
-	NumeroDocumento string
-	Nombre          string
-	NombreComercial pgtype.Text
-	Direccion       pgtype.Text
-	Ubigeo          pgtype.Text
-	Correos         []string
-	Telefono        pgtype.Text
-	CondicionSunat  string
-	Actor           pgtype.Text
+	ID                    uuid.UUID
+	TenantID              uuid.UUID
+	TipoDocumento         string
+	NumeroDocumento       string
+	Nombre                string
+	NombreComercial       pgtype.Text
+	Direccion             pgtype.Text
+	Ubigeo                pgtype.Text
+	Correos               []string
+	Telefono              pgtype.Text
+	CondicionSunat        string
+	EstadoContribuyente   pgtype.Text
+	CondicionConsultadaEn pgtype.Timestamptz
+	CondicionFuente       pgtype.Text
+	CondicionConsultarEn  pgtype.Timestamptz
+	Actor                 pgtype.Text
 }
 
 func (q *Queries) InsertarCliente(ctx context.Context, arg InsertarClienteParams) error {
@@ -285,6 +304,10 @@ func (q *Queries) InsertarCliente(ctx context.Context, arg InsertarClienteParams
 		arg.Correos,
 		arg.Telefono,
 		arg.CondicionSunat,
+		arg.EstadoContribuyente,
+		arg.CondicionConsultadaEn,
+		arg.CondicionFuente,
+		arg.CondicionConsultarEn,
 		arg.Actor,
 	)
 	return err

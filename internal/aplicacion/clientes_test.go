@@ -23,13 +23,23 @@ type memoria struct {
 	actor    string
 	carrera  *dominio.Cliente // otro cliente que aparece al escribir
 	fallo    map[string]error // método → error
+	cache    map[string]dominio.Contribuyente
+	tareas   map[string]time.Time
+	enTx     bool // hay una transacción abierta
 }
 
 func nueva() *memoria {
-	return &memoria{clientes: map[uuid.UUID]dominio.Cliente{}, fallo: map[string]error{}}
+	return &memoria{
+		clientes: map[uuid.UUID]dominio.Cliente{}, fallo: map[string]error{},
+		cache: map[string]dominio.Contribuyente{}, tareas: map[string]time.Time{},
+	}
 }
 
-func (m *memoria) EnTx(_ context.Context, fn func(aplicacion.Tx) error) error { return fn(m) }
+func (m *memoria) EnTx(_ context.Context, fn func(aplicacion.Tx) error) error {
+	m.enTx = true
+	defer func() { m.enTx = false }()
+	return fn(m)
+}
 
 func (m *memoria) TipoDocumento(_ context.Context, codigo string) (*peru.Tipo, error) {
 	if err := m.fallo["tipo"]; err != nil {

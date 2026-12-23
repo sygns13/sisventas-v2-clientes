@@ -48,6 +48,7 @@ type api struct {
 	entorno
 	idp   *authkit.IdP
 	h     http.Handler
+	repo  *pg.Repositorio
 	srv   *aplicacion.Servicio
 	relay *pgxpool.Pool
 }
@@ -71,18 +72,8 @@ func levantarAPI(t *testing.T) *api {
 	}
 	a := &api{entorno: nuevoEntorno(t), idp: authkit.NuevoIdP(t)}
 	a.relay = testkit.Pool(t, a.bd.Relay)
-	cfg := a.idp.Config()
-	cfg.Politica = permisos.Politica()
-	v, err := auth.NewVerifier(t.Context(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.srv = aplicacion.NuevoServicio(pg.NuevoRepositorio(a.app))
-	a.h = httpx.Handler(httpx.Config{}, httpapi.Rutas(httpapi.Opciones{
-		Autenticacion: auth.HTTPMiddleware(v),
-		Idempotencia:  idem.Middleware(a.app, idem.Opciones{}),
-		Clientes:      a.srv,
-	}))
+	a.repo = pg.NuevoRepositorio(a.app)
+	a.montar(t)
 	val, err := contratos.NuevoValidador("../../contratos/eventos")
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +88,24 @@ func levantarAPI(t *testing.T) *api {
 		t.Logf("contrato: %d eventos validados contra su JSON Schema", len(evs))
 	})
 	return a
+}
+
+// montar arma el servicio y el handler con esas opciones. httpx toma el logger
+// global al construirlo.
+func (a *api) montar(t *testing.T, opciones ...aplicacion.Opcion) {
+	t.Helper()
+	cfg := a.idp.Config()
+	cfg.Politica = permisos.Politica()
+	v, err := auth.NewVerifier(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.srv = aplicacion.NuevoServicio(a.repo, opciones...)
+	a.h = httpx.Handler(httpx.Config{}, httpapi.Rutas(httpapi.Opciones{
+		Autenticacion: auth.HTTPMiddleware(v),
+		Idempotencia:  idem.Middleware(a.app, idem.Opciones{}),
+		Clientes:      a.srv,
+	}))
 }
 
 func (a *api) token(tid uuid.UUID, rol string) string {
@@ -544,10 +553,12 @@ func TestClientes_Concurrencia(t *testing.T) {
 // Kit de seguridad de 02 T5 en cada comando (CLI-NF4).
 func TestClientes_Seguridad(t *testing.T) {
 	a := nuevaAPI(t)
+	conProveedor(t, a) // sin él, las rutas de consulta responden 503
 	id := a.crearOK(t, testkit.TenantA, doc("6", rucA))
 	for _, c := range []struct{ metodo, ruta string }{
 		{http.MethodPost, "/clientes"}, {http.MethodPut, "/clientes/" + id},
 		{http.MethodPost, "/clientes/" + id + "/activar"}, {http.MethodPost, "/clientes/" + id + "/desactivar"},
+		{http.MethodPost, "/clientes/" + id + "/condicion-sunat/actualizar"}, {http.MethodGet, "/contribuyentes/" + rucA},
 	} {
 		t.Run(c.metodo+c.ruta, func(t *testing.T) {
 			authkit.Suite{
@@ -573,16 +584,7 @@ func TestClientes_LogsSinDatosPersonales(t *testing.T) {
 	previo := slog.Default()
 	slog.SetDefault(obs.NewJSONLogger(escritor{&mu, &buf}, slog.LevelDebug))
 	t.Cleanup(func() { slog.SetDefault(previo) })
-	// httpx toma el logger al construir el handler: se arma de nuevo.
-	cfg := a.idp.Config()
-	cfg.Politica = permisos.Politica()
-	v, err := auth.NewVerifier(t.Context(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.h = httpx.Handler(httpx.Config{}, httpapi.Rutas(httpapi.Opciones{
-		Autenticacion: auth.HTTPMiddleware(v), Idempotencia: idem.Middleware(a.app, idem.Opciones{}), Clientes: a.srv,
-	}))
+	a.montar(t) // con el logger nuevo
 
 	tA := testkit.TenantA
 	datos := obj{"nombre": "Zoila Privada", "correos": []string{"zoila@privada.example"}, "telefono": "987654321", "direccion": "Jr. Secreto 9"}

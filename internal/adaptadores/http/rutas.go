@@ -1,6 +1,5 @@
 // Package httpapi expone los comandos REST del servicio
 // (contratos/openapi/clientes.v1.yaml, design §3.1) con errores RFC 9457.
-// Las rutas de condición SUNAT llegan en T6.
 package httpapi
 
 import (
@@ -17,7 +16,10 @@ import (
 // Prefijo de las rutas detrás de Traefik (PathPrefix /api/clientes).
 const Prefijo = "/api/clientes"
 
-const rutaClientes = "/clientes"
+const (
+	rutaClientes      = "/clientes"
+	rutaContribuyente = "/contribuyentes/{ruc}"
+)
 
 // Opciones de las rutas (todas obligatorias).
 type Opciones struct {
@@ -58,9 +60,15 @@ func Rutas(opt Opciones) func(r chi.Router) {
 					r.Put("/{id}", h.modificar)
 					r.Post("/{id}/activar", h.estado(true))
 					r.Post("/{id}/desactivar", h.estado(false))
+					r.Post("/{id}/condicion-sunat/actualizar", h.pedirCondicion)
 				})
-				r.With(auth.Require(permisos.Credito)).Put("/{id}/credito", h.credito)
+				r.Group(func(r chi.Router) {
+					r.Use(auth.Require(permisos.Credito))
+					r.Put("/{id}/credito", h.credito)
+					r.Put("/{id}/condicion-sunat", h.registrarCondicion)
+				})
 			})
+			r.With(sinRutaEnTraza, auth.Require(permisos.Editar)).Get(rutaContribuyente, h.contribuyente)
 
 			// En el subrouter de Prefijo, chi atiende NotFound después de sus
 			// middlewares: una ruta desconocida también exige token.

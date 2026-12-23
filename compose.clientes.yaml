@@ -33,6 +33,13 @@ services:
       SV_NATS_URL: nats://nats:4222
       SV_NATS_USER: clientes
       SV_NATS_PASSWORD: ${SV_NATS_CLIENTES_PASSWORD:?}
+      # Consulta de RUC (05-clientes T6): local, el simulador. Con SV_ENV distinto de local el servicio no arranca
+      # con http: definir SV_CONSULTA_PROVEEDOR=ninguno (registro manual) o la URL https y el token del proveedor (.env).
+      SV_CONSULTA_PROVEEDOR: ${SV_CONSULTA_PROVEEDOR:-api}
+      SV_CONSULTA_URL: ${SV_CONSULTA_URL:-http://simulador-ruc:8080}
+      SV_CONSULTA_TOKEN: ${SV_CONSULTA_TOKEN:-simulador}
+      SV_CONSULTA_RPS: ${SV_CONSULTA_RPS:-2}
+      SV_JOB_CONDICION_HORA: ${SV_JOB_CONDICION_HORA:-03:00}
     networks: [sv-edge, sv-internal]
     labels:
       traefik.enable: "true"
@@ -49,6 +56,36 @@ services:
       retries: 20
       start_period: 10s
     mem_limit: 128m
+
+  # Simulador de la API de consulta de RUC, con datos inventados (casos en internal/simulador). Solo con
+  # SV_ENV=local (si no, termina con error), sin ruta de Traefik ni salida a Internet.
+  simulador-ruc:
+    build:
+      context: .
+      target: simulador
+      additional_contexts:
+        libs-go: ../libs-go
+      args:
+        SV_IMG_GO: ${SV_IMG_GO:?falta plataforma/versions.env}
+        SV_IMG_DISTROLESS: ${SV_IMG_DISTROLESS:?falta plataforma/versions.env}
+    image: sisventas-v2/simulador-ruc:local
+    profiles: [servicios]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    environment:
+      SV_ENV: ${SV_ENV:-local}
+    networks: [sv-internal]
+    healthcheck:
+      test: ["CMD", "/simulador-ruc", "salud"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+    mem_limit: 32m
 
 networks:
   sv-edge:
