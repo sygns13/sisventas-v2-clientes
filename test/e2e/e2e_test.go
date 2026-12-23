@@ -1,9 +1,10 @@
 //go:build e2e
 
-// Prueba de punta a punta contra el stack local (task e2e, 05-clientes T4):
+// Pruebas de punta a punta contra el stack local (task e2e, 05-clientes T9):
 // Traefik (HTTPS, ForwardAuth con authz) → servicio (JWT validado otra vez) →
-// BD, outbox y NATS; y la condición SUNAT con el simulador (T6). La e2e
-// completa (búsqueda por GraphQL) llega en T9.
+// BD, outbox y NATS. Aquí, el borde y el ciclo de vida de un cliente;
+// flujo_test.go: RUC, condición SUNAT y GraphQL (la que corre la CI);
+// snapshots_test.go: el comando de operador.
 //
 // Requiere `task up:clientes` en ../plataforma y la semilla de usuarios
 // sintéticos (en ../identidad: `task k6 -- semilla.js`). Lee del entorno (el
@@ -14,7 +15,6 @@ package e2e_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -30,8 +30,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sygns13/sisventas-v2-libs-go/auth/testkit/kc"
-
-	"github.com/sygns13/sisventas-v2-clientes/internal/simulador"
 )
 
 const svc = "clientes"
@@ -157,7 +155,7 @@ func TestE2E(t *testing.T) {
 
 	// 4. Alta, documento repetido, RUC inválido, modificación y desactivación.
 	numero := "E2E" + strings.ToUpper(uuid.NewString()[:8]) // pasaporte: hasta 12, solo A-Z y 0-9
-	defer limpiar(t, numero)
+	defer limpiar(t, kc.TenantA, numero)
 	cuerpo := func(tipo, numero, nombre string) string {
 		return fmt.Sprintf(`{"tipoDocumento":%q,"numeroDocumento":%q,"nombre":%q}`, tipo, numero, nombre)
 	}
@@ -202,62 +200,26 @@ func TestE2E(t *testing.T) {
 	}
 }
 
-// T6: un RUC se registra DESCONOCIDO, el trabajador lo consulta en el
-// simulador y queda HABIDO con su evento; el prellenado usa la caché.
-func TestE2E_CondicionSunat(t *testing.T) {
-	dominio := env(t, "SV_DOMINIO", "sisventas.localhost")
-	base := "https://app." + dominio + "/api/" + svc
-	c := cliente(t)
-	idp := kc.Nuevo(t, "https://auth."+dominio+"/realms/sisventas", c)
-	ruc := simulador.RUC(int(time.Now().Unix()%1_000_000), "77")
-	aut := map[string]string{
-		"Authorization": "Bearer " + idp.Token(t, kc.VendA), "Content-Type": "application/json", "Idempotency-Key": uuid.NewString(),
-	}
-	if r := pedir(t, c, http.MethodGet, base+"/contribuyentes/"+ruc, nil, ""); r.estado != http.StatusUnauthorized {
-		t.Fatalf("sin token = %d", r.estado)
-	}
-	defer limpiar(t, ruc)
-	r := pedir(t, c, http.MethodPost, base+"/clientes", aut, fmt.Sprintf(`{"tipoDocumento":"6","numeroDocumento":%q,"nombre":"Cliente e2e"}`, ruc))
-	var cli struct {
-		ID             string `json:"id"`
-		CondicionSunat string `json:"condicionSunat"`
-	}
-	if err := json.Unmarshal(r.cuerpo, &cli); err != nil || r.estado != http.StatusCreated || cli.CondicionSunat != "DESCONOCIDO" {
-		t.Fatalf("alta = %d %s", r.estado, r.cuerpo)
-	}
-	relay := conectar(t, "relay")
-	for lim := time.Now().Add(20 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-		var condicion string
-		err := relay.QueryRow(t.Context(), `SELECT payload->'data'->>'condicionSunat' FROM outbox
-			WHERE payload->>'subject' = $1 AND publicado_en IS NOT NULL ORDER BY creado_en DESC, id DESC LIMIT 1`, cli.ID).Scan(&condicion)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			t.Fatal(err)
-		}
-		if condicion == "HABIDO" {
-			break
-		}
-		if time.Now().After(lim) {
-			t.Fatalf("la condición sigue %q (¿está arriba simulador-ruc?)", condicion)
-		}
-	}
-	if r = pedir(t, c, http.MethodGet, base+"/contribuyentes/"+ruc, aut, ""); r.estado != http.StatusOK || !strings.Contains(string(r.cuerpo), "EMPRESA SIMULADA") {
-		t.Fatalf("prellenado = %d %s", r.estado, r.cuerpo)
-	}
-	if r = pedir(t, c, http.MethodPost, base+"/clientes/"+cli.ID+"/condicion-sunat/actualizar", aut, ""); r.estado != http.StatusAccepted {
-		t.Fatalf("actualizar = %d %s", r.estado, r.cuerpo)
-	}
-}
-
-// limpiar borra el cliente de la prueba con el rol _owner y el tenant A
-// fijado (RLS forzada también para él).
-func limpiar(t *testing.T, numero string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+// enTenant corre fn con el rol _owner y el tenant fijado (RLS forzada también
+// para el owner).
+func enTenant(ctx context.Context, t *testing.T, tid uuid.UUID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err := pgx.BeginFunc(ctx, conectar(t, "owner"), func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", kc.TenantA.String()); err != nil {
+	return pgx.BeginFunc(ctx, conectar(t, "owner"), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tid.String()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM clientes WHERE tenant_id = $1 AND numero_documento = $2", kc.TenantA, numero); err != nil {
+		return fn(ctx, tx)
+	})
+}
+
+// limpiar borra el cliente de la prueba y la caché de su RUC. El outbox se
+// queda.
+func limpiar(t *testing.T, tid uuid.UUID, numero string) {
+	t.Helper()
+	err := enTenant(context.WithoutCancel(t.Context()), t, tid, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "DELETE FROM clientes WHERE tenant_id = $1 AND numero_documento = $2", tid, numero); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, "DELETE FROM cache_contribuyente WHERE ruc = $1", numero)

@@ -8,7 +8,8 @@ Generado desde `plataforma/templates/go-service`.
 task -d ../plataforma up:clientes   # infra + identidad + servicio
 task test                           # unitarias
 task test:integracion               # HTTP, GraphQL, gRPC, p95, federación, esquema y RLS (Testcontainers)
-task e2e                            # por Traefik: alta, modificación, desactivación, condición SUNAT y eventos
+task e2e                            # contra el stack (requiere la semilla: task -d ../identidad k6 -- semilla.js)
+task snapshots                      # encola ClientesSnapshot (sesión platform-admin)
 task catalogos:sync                 # copia ../contratos/catalogos y regenera la migración de datos
 task contratos:sync                 # copia de ../contratos: eventos, SDL de GraphQL y proto
 ```
@@ -18,4 +19,5 @@ Lecturas: subgrafo GraphQL en `POST /graphql`, solo para el router (`contratos/g
 gRPC interno: `clientes:9090` en `sv-internal`, solo cuentas de servicio (`contratos/proto/sv/clientes/v1`): clientes y `ClientesSnapshot`.
 Consulta de RUC: en local, el simulador (`simulador-ruc`); en producción, `SV_CONSULTA_PROVEEDOR=ninguno` (registro manual)
 o la API del proveedor, con el token solo en el entorno.
-Guía de desarrollo: [CLAUDE.md](CLAUDE.md).
+Operación: [RUNBOOK.md](RUNBOOK.md). Guía de desarrollo: [CLAUDE.md](CLAUDE.md). CI: la e2e con el compose completo corre
+solo en `master` (o a mano con *Run workflow*).
