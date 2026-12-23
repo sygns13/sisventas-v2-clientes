@@ -1,6 +1,6 @@
 // Package httpapi expone los comandos REST del servicio
 // (contratos/openapi/clientes.v1.yaml, design §3.1) con errores RFC 9457.
-// Las rutas de crédito llegan en T5 y las de condición SUNAT en T6.
+// Las rutas de condición SUNAT llegan en T6.
 package httpapi
 
 import (
@@ -52,11 +52,14 @@ func Rutas(opt Opciones) func(r chi.Router) {
 
 			// Sin DELETE (CLI-R5): 405.
 			r.Route(rutaClientes, func(r chi.Router) {
-				r.Use(auth.Require(permisos.Editar))
-				r.With(opt.Idempotencia).Post("/", h.crear)
-				r.Put("/{id}", h.modificar)
-				r.Post("/{id}/activar", h.estado(true))
-				r.Post("/{id}/desactivar", h.estado(false))
+				r.Group(func(r chi.Router) {
+					r.Use(auth.Require(permisos.Editar))
+					r.With(opt.Idempotencia).Post("/", h.crear)
+					r.Put("/{id}", h.modificar)
+					r.Post("/{id}/activar", h.estado(true))
+					r.Post("/{id}/desactivar", h.estado(false))
+				})
+				r.With(auth.Require(permisos.Credito)).Put("/{id}/credito", h.credito)
 			})
 
 			// En el subrouter de Prefijo, chi atiende NotFound después de sus

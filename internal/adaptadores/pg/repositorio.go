@@ -2,12 +2,16 @@ package pg
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sygns13/sisventas-v2-libs-go/datos"
 	"github.com/sygns13/sisventas-v2-libs-go/eventos"
@@ -107,13 +111,54 @@ func (t *txPG) GuardarCliente(ctx context.Context, c dominio.Cliente, actor stri
 		Version: int32(c.Version), //nolint:gosec // G115: viene de una columna integer, más 1
 		Actor:   aTexto(&actor), ID: c.ID,
 	})
-	if err != nil {
-		return unicidad(err)
-	}
-	if n != 1 {
+	return unaFila(n, unicidad(err))
+}
+
+func (t *txPG) GuardarCredito(ctx context.Context, c dominio.Cliente, actor string) error {
+	return unaFila(t.q.GuardarCredito(ctx, sqlc.GuardarCreditoParams{
+		LineaCredito: aNumeric(c.Credito.Linea), CreditoBloqueado: c.Credito.BloqueoManual,
+		Version: int32(c.Version), //nolint:gosec // G115: viene de una columna integer, más 1
+		Actor:   aTexto(&actor), ID: c.ID,
+	}))
+}
+
+func (t *txPG) GuardarSaldo(ctx context.Context, c dominio.Cliente) error {
+	return unaFila(t.q.GuardarSaldo(ctx, sqlc.GuardarSaldoParams{
+		CreditoUsado: aNumeric(c.Credito.Usado), CreditoUsadoVersion: c.Credito.UsadoVersion,
+		Version: int32(c.Version), //nolint:gosec // G115: viene de una columna integer, más 1
+		ID:      c.ID,
+	}))
+}
+
+// unaFila: el UPDATE por id tocó su fila.
+func unaFila(n int64, err error) error {
+	if err == nil && n != 1 {
 		return dominio.ErrNoEncontrado
 	}
-	return nil
+	return err
+}
+
+func (t *txPG) Auditar(ctx context.Context, a aplicacion.Auditoria) error {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("pg: id de auditoría: %w", err)
+	}
+	antes, err := json.Marshal(a.Antes)
+	if err != nil {
+		return fmt.Errorf("pg: serializar auditoría: %w", err)
+	}
+	despues, err := json.Marshal(a.Despues)
+	if err != nil {
+		return fmt.Errorf("pg: serializar auditoría: %w", err)
+	}
+	var traza pgtype.Text
+	if sc := trace.SpanContextFromContext(ctx); sc.HasTraceID() {
+		traza = pgtype.Text{String: sc.TraceID().String(), Valid: true}
+	}
+	return t.q.InsertarAuditoria(ctx, sqlc.InsertarAuditoriaParams{
+		ID: id, TenantID: t.tenant, ClienteID: a.ClienteID, Actor: a.Actor, Accion: a.Accion,
+		Antes: antes, Despues: despues, TraceID: traza,
+	})
 }
 
 func (t *txPG) Publicar(ctx context.Context, evs ...aplicacion.Evento) error {

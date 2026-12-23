@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SaldoClienteActualizado v1",
+  "description": "Saldo por cobrar de un cliente tras una venta a crédito, un cobro, su anulación o una devolución (10-caja design §4). Estado completo, no delta. Subject NATS: sv.caja.saldo_cliente_actualizado.v1. Productor: caja. Consumidores: clientes (crédito usado), ventas (réplica de crédito), reportes. Sobre subject = clienteId; aggregateversion = version. El consumidor descarta una version menor o igual a la guardada.",
+  "allOf": [
+    {
+      "$ref": "../_comun/sobre.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "source": {
+      "const": "/sisventas/caja"
+    },
+    "type": {
+      "const": "pe.sisventas.caja.SaldoClienteActualizado.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "clienteId",
+        "saldoPorCobrar",
+        "ventasConSaldo",
+        "incluyeVentas",
+        "version"
+      ],
+      "properties": {
+        "clienteId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "saldoPorCobrar": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,15})(\\.[0-9]{1,2})?$",
+          "description": "Soles (PEN) ≥ 0 como string, hasta 2 decimales (ADR-013, R377)."
+        },
+        "ventasConSaldo": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cantidad de ventas del cliente con saldo pendiente (R383)."
+        },
+        "incluyeVentas": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": "Ids de las últimas ventas reflejadas en el saldo: Ventas las quita de su crédito pendiente (09-ventas design §9)."
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Versión del saldo de ese cliente, creciente; no es la version del cliente."
+        }
+      }
+    }
+  }
+}

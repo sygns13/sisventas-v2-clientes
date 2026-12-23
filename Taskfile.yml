@@ -55,7 +55,7 @@ tasks:
     cmds: [go test -count=1 ./internal/catalogos]
 
   contratos:sync:
-    desc: "Copia los JSON Schema de los eventos de Clientes (../contratos/eventos → contratos/eventos) con manifiesto SHA-256"
+    desc: "Copia los JSON Schema de los eventos de Clientes y del saldo de Caja (../contratos/eventos → contratos/eventos) con manifiesto SHA-256"
     cmds: [go run ./cmd/contratos]
 
   contratos:verificar:

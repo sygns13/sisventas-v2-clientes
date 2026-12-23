@@ -28,7 +28,15 @@ type doble struct {
 	version int
 	datos   dominio.DatosCliente
 	activo  bool
+	linea   dominio.Dinero
 	n       int
+}
+
+func (d *doble) AsignarCredito(_ context.Context, a aplicacion.Actor, id uuid.UUID, v int, linea dominio.Dinero, bloqueado bool) (dominio.Cliente, error) {
+	d.actor, d.version, d.linea, d.activo, d.n = a, v, linea, bloqueado, d.n+1
+	c := dominio.NuevoCliente(id, dominio.DatosCliente{})
+	c.Version, c.Credito.Linea, c.Credito.BloqueoManual = v+1, linea, bloqueado
+	return c, d.err
 }
 
 func (d *doble) Crear(_ context.Context, a aplicacion.Actor, x dominio.DatosCliente) (dominio.Cliente, error) {
@@ -193,6 +201,58 @@ func TestRutas_Errores(t *testing.T) {
 				t.Fatalf("%d %s", rec.Code, rec.Body)
 			}
 		})
+	}
+}
+
+// PUT …/credito exige clientes:credito (owner y admin; 05 §5.1).
+func TestRutas_Credito(t *testing.T) {
+	d, idp, h := montar(t)
+	ruta := "/clientes/" + idFijo + "/credito"
+	const bien = `{"lineaCredito":"1500.5","creditoBloqueado":true}`
+	for rol, want := range map[string]int{
+		"empresa-owner": 200, "empresa-admin": 200, "vendedor": 403, "cajero": 403, "almacenero": 403, "reportes-lectura": 403,
+	} {
+		d.n = 0
+		rec := pedir(t, h, "PUT", ruta, idp.Firmar(idp.Usuario(testkit.TenantA, rol)), bien, "If-Match", `"3"`)
+		if rec.Code != want || (d.n == 1) != (want == 200) {
+			t.Errorf("%s: %d %s", rol, rec.Code, rec.Body)
+		}
+	}
+	if rec := pedir(t, h, "PUT", ruta, "", bien, "If-Match", `"3"`); rec.Code != 401 {
+		t.Errorf("sin token: %d", rec.Code)
+	}
+	adm := idp.Firmar(idp.Usuario(testkit.TenantA, "empresa-admin"))
+	rec := pedir(t, h, "PUT", ruta, adm, bien, "If-Match", `"3"`)
+	if rec.Code != 200 || rec.Header().Get("ETag") != `"4"` || d.version != 3 || d.linea != 150050 || !d.activo || d.actor.Sub == "" ||
+		!strings.Contains(rec.Body.String(), `"linea":"1500.50"`) {
+		t.Fatalf("%d %v %s", rec.Code, rec.Header(), rec.Body)
+	}
+
+	d.n = 0
+	for nombre, c := range map[string]struct {
+		ruta, cuerpo, ifMatch string
+		want                  int
+		contiene              string
+	}{
+		"sin If-Match":      {ruta, bien, "", 400, "If-Match"},
+		"JSON roto":         {ruta, `{`, `"1"`, 400, ""},
+		"vacío":             {ruta, `{}`, `"1"`, 422, `"creditoBloqueado":["Es obligatorio."],"lineaCredito":["Es obligatorio."]`},
+		"línea negativa":    {ruta, `{"lineaCredito":"-1","creditoBloqueado":false}`, `"1"`, 422, `"lineaCredito"`},
+		"tres decimales":    {ruta, `{"lineaCredito":"1.005","creditoBloqueado":false}`, `"1"`, 422, `"lineaCredito"`},
+		"número JSON":       {ruta, `{"lineaCredito":1500,"creditoBloqueado":false}`, `"1"`, 422, `"lineaCredito"`},
+		"usado no se pone":  {ruta, `{"lineaCredito":"1","creditoBloqueado":false,"usado":"0"}`, `"1"`, 422, `"usado"`},
+		"id que no es UUID": {"/clientes/33/credito", bien, `"1"`, 404, ""},
+	} {
+		var cab []string
+		if c.ifMatch != "" {
+			cab = []string{"If-Match", c.ifMatch}
+		}
+		if rec := pedir(t, h, "PUT", c.ruta, adm, c.cuerpo, cab...); rec.Code != c.want || !strings.Contains(rec.Body.String(), c.contiene) {
+			t.Errorf("%s: %d %s", nombre, rec.Code, rec.Body)
+		}
+	}
+	if d.n != 0 {
+		t.Fatalf("%d peticiones inválidas llegaron al caso de uso", d.n)
 	}
 }
 
