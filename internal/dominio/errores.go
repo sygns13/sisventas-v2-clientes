@@ -22,6 +22,8 @@ var (
 	// crédito reinicia su condición SUNAT, y con ella el bloqueo por
 	// NO_HABIDO: exige clientes:credito (R380).
 	ErrRequiereCredito = errors.New("cambiar el documento de un cliente con línea de crédito exige permiso de crédito")
+	// ErrNoEsRUC: solo un RUC tiene condición SUNAT (H-CLI-03).
+	ErrNoEsRUC = errors.New("el documento no es un RUC")
 )
 
 // Errores acumula mensajes por campo (nombres del contrato REST, camelCase).

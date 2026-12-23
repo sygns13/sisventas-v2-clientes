@@ -68,3 +68,22 @@ func VistaCliente(c dominio.Cliente) ClienteVista {
 	}
 	return v
 }
+
+// ContribuyenteVista: Contribuyente del contrato REST (prellenado).
+type ContribuyenteVista struct {
+	RUC                 string    `json:"ruc"`
+	RazonSocial         string    `json:"razonSocial"`
+	Direccion           *string   `json:"direccion"`
+	Ubigeo              *string   `json:"ubigeo"`
+	CondicionSunat      string    `json:"condicionSunat"`
+	EstadoContribuyente *string   `json:"estadoContribuyente"`
+	ConsultadoEn        time.Time `json:"consultadoEn"`
+}
+
+// VistaContribuyente convierte los datos del padrón.
+func VistaContribuyente(x dominio.Contribuyente) ContribuyenteVista {
+	return ContribuyenteVista{
+		RUC: x.RUC, RazonSocial: x.RazonSocial, Direccion: x.Direccion, Ubigeo: x.Ubigeo,
+		CondicionSunat: string(x.Condicion), EstadoContribuyente: x.Estado, ConsultadoEn: x.ConsultadoEn.UTC(),
+	}
+}

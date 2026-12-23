@@ -4,7 +4,6 @@ import (
 	"errors"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -26,17 +25,6 @@ const (
 	VariosTipo   = "0"
 	VariosNumero = "-"
 	VariosNombre = "Clientes varios"
-)
-
-// CondicionSunat del contribuyente.
-type CondicionSunat string
-
-// Condiciones (H-CLI-03).
-const (
-	Habido      CondicionSunat = "HABIDO"
-	NoHabido    CondicionSunat = "NO_HABIDO"
-	NoAplica    CondicionSunat = "NO_APLICA" // el documento no es un RUC
-	Desconocido CondicionSunat = "DESCONOCIDO"
 )
 
 // Documento de identidad: tipo del catálogo SUNAT 06 y número normalizado.
@@ -84,22 +72,6 @@ func mensajeDocumento(tipo string, err error) string {
 		return "No tiene la cantidad de caracteres de ese tipo de documento."
 	}
 	return msgCaracteres
-}
-
-// condicionInicial de un documento recién registrado o cambiado (H-CLI-03).
-func (d Documento) condicionInicial() DatosCondicion {
-	if d.Tipo == peru.TipoRUC {
-		return DatosCondicion{Condicion: Desconocido}
-	}
-	return DatosCondicion{Condicion: NoAplica}
-}
-
-// DatosCondicion: lo que se sabe del contribuyente y de dónde salió.
-type DatosCondicion struct {
-	Condicion    CondicionSunat
-	Estado       *string // ACTIVO, BAJA…
-	ConsultadaEn *time.Time
-	Fuente       *string // API o MANUAL
 }
 
 // DatosCliente: lo que el usuario envía (ClienteDatos del contrato).
@@ -171,6 +143,7 @@ type Cliente struct {
 	DatosCliente
 	EsVarios  bool
 	Condicion DatosCondicion
+	Consulta  Consulta // pendiente, de la condición
 	Credito   Credito
 	Activo    bool
 	Version   int
@@ -201,7 +174,7 @@ func (c Cliente) Modificar(d DatosCliente, puedeCredito bool) (Cliente, error) {
 		if c.Credito.Linea > 0 && !puedeCredito {
 			return c, ErrRequiereCredito
 		}
-		c.Condicion = d.Documento.condicionInicial()
+		c.Condicion, c.Consulta = d.Documento.condicionInicial(), Consulta{}
 	}
 	c.DatosCliente = d
 	c.Version++

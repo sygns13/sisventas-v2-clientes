@@ -32,6 +32,7 @@ func aCliente(f sqlc.ClienteParaActualizarRow) (dominio.Cliente, error) {
 			Condicion: dominio.CondicionSunat(f.CondicionSunat), Estado: deTexto(f.EstadoContribuyente),
 			ConsultadaEn: deInstante(f.CondicionConsultadaEn), Fuente: deTexto(f.CondicionFuente),
 		},
+		Consulta: dominio.Consulta{En: deInstante(f.CondicionConsultarEn), Intentos: int(f.CondicionIntentos)},
 		Credito: dominio.Credito{
 			Linea: linea, BloqueoManual: f.CreditoBloqueado, Usado: usado, UsadoVersion: f.CreditoUsadoVersion,
 		},

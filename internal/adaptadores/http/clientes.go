@@ -19,6 +19,9 @@ type Clientes interface {
 	Modificar(ctx context.Context, actor aplicacion.Actor, id uuid.UUID, version int, d dominio.DatosCliente) (dominio.Cliente, error)
 	AsignarCredito(ctx context.Context, actor aplicacion.Actor, id uuid.UUID, version int, linea dominio.Dinero, bloqueado bool) (dominio.Cliente, error)
 	CambiarEstado(ctx context.Context, actor aplicacion.Actor, id uuid.UUID, activo bool) error
+	RegistrarCondicion(ctx context.Context, actor aplicacion.Actor, id uuid.UUID, version int, condicion string, estado *string) (dominio.Cliente, error)
+	PedirCondicion(ctx context.Context, id uuid.UUID) error
+	Contribuyente(ctx context.Context, ruc string) (dominio.Contribuyente, error)
 }
 
 type handlers struct {

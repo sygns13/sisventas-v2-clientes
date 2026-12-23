@@ -89,7 +89,9 @@ func (t *txPG) InsertarCliente(ctx context.Context, c dominio.Cliente, actor str
 		ID: c.ID, TenantID: t.tenant, TipoDocumento: c.Documento.Tipo, NumeroDocumento: c.Documento.Numero,
 		Nombre: c.Nombre, NombreComercial: aTexto(c.NombreComercial), Direccion: aTexto(c.Direccion),
 		Ubigeo: aTexto(c.Ubigeo), Correos: c.Correos, Telefono: aTexto(c.Telefono),
-		CondicionSunat: string(c.Condicion.Condicion), Actor: aTexto(&actor),
+		CondicionSunat: string(c.Condicion.Condicion), EstadoContribuyente: aTexto(c.Condicion.Estado),
+		CondicionConsultadaEn: aInstante(c.Condicion.ConsultadaEn), CondicionFuente: aTexto(c.Condicion.Fuente),
+		CondicionConsultarEn: aInstante(c.Consulta.En), Actor: aTexto(&actor),
 	}))
 }
 
@@ -107,7 +109,8 @@ func (t *txPG) GuardarCliente(ctx context.Context, c dominio.Cliente, actor stri
 		NombreComercial: aTexto(c.NombreComercial), Direccion: aTexto(c.Direccion), Ubigeo: aTexto(c.Ubigeo),
 		Correos: c.Correos, Telefono: aTexto(c.Telefono), CondicionSunat: string(c.Condicion.Condicion),
 		EstadoContribuyente: aTexto(c.Condicion.Estado), CondicionConsultadaEn: aInstante(c.Condicion.ConsultadaEn),
-		CondicionFuente: aTexto(c.Condicion.Fuente), Activo: c.Activo,
+		CondicionFuente: aTexto(c.Condicion.Fuente), CondicionConsultarEn: aInstante(c.Consulta.En),
+		CondicionIntentos: aIntentos(c.Consulta.Intentos), Activo: c.Activo,
 		Version: int32(c.Version), //nolint:gosec // G115: viene de una columna integer, más 1
 		Actor:   aTexto(&actor), ID: c.ID,
 	})

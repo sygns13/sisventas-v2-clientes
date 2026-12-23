@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -23,21 +24,44 @@ type Actor struct {
 // Servicio implementa los casos de uso de Clientes. El tenant sale siempre
 // del contexto (token, CLI-R6): lo aplica Repositorio.EnTx.
 type Servicio struct {
-	repo    Repositorio
-	nuevoID func() (uuid.UUID, error)
+	repo     Repositorio
+	consulta ConsultaContribuyente
+	nuevoID  func() (uuid.UUID, error)
+	reloj    func() time.Time
 }
+
+// Opcion del servicio.
+type Opcion func(*Servicio)
+
+// ConConsulta usa ese proveedor de datos del RUC; sin ella, SinConsulta.
+func ConConsulta(c ConsultaContribuyente) Opcion { return func(s *Servicio) { s.consulta = c } }
+
+// ConReloj cambia el reloj (pruebas).
+func ConReloj(ahora func() time.Time) Opcion { return func(s *Servicio) { s.reloj = ahora } }
 
 // NuevoServicio crea el servicio.
-func NuevoServicio(repo Repositorio) *Servicio {
-	return &Servicio{repo: repo, nuevoID: uuid.NewV7}
+func NuevoServicio(repo Repositorio, opciones ...Opcion) *Servicio {
+	s := &Servicio{repo: repo, consulta: SinConsulta{}, nuevoID: uuid.NewV7, reloj: time.Now}
+	for _, o := range opciones {
+		o(s)
+	}
+	return s
 }
 
-// Crear aplica POST /clientes (H-CLI-01). Con RUC la condición queda
-// DESCONOCIDO: la consulta llega en T6.
+// ahora en UTC y con la precisión de PostgreSQL: lo publicado y lo guardado coinciden.
+func (s *Servicio) ahora() time.Time { return s.reloj().UTC().Truncate(time.Microsecond) }
+
+// Crear aplica POST /clientes (H-CLI-01). Con RUC la condición sale de la
+// caché del padrón o queda DESCONOCIDO, con una consulta pendiente: el
+// registro nunca espera al proveedor.
 func (s *Servicio) Crear(ctx context.Context, actor Actor, d dominio.DatosCliente) (dominio.Cliente, error) {
 	d = d.Normalizar()
+	cache, err := s.enCache(ctx, d.Documento)
+	if err != nil {
+		return dominio.Cliente{}, err
+	}
 	var res dominio.Cliente
-	err := s.repo.EnTx(ctx, func(tx Tx) error {
+	err = s.repo.EnTx(ctx, func(tx Tx) error {
 		if err := validar(ctx, tx, d, uuid.Nil); err != nil {
 			return err
 		}
@@ -45,7 +69,7 @@ func (s *Servicio) Crear(ctx context.Context, actor Actor, d dominio.DatosClient
 		if err != nil {
 			return fmt.Errorf("aplicacion: generar id: %w", err)
 		}
-		res = dominio.NuevoCliente(id, d)
+		res = dominio.NuevoCliente(id, d).IniciarCondicion(cache, s.ahora())
 		if err := tx.InsertarCliente(ctx, res, actor.Sub); err != nil {
 			return err
 		}
@@ -57,8 +81,12 @@ func (s *Servicio) Crear(ctx context.Context, actor Actor, d dominio.DatosClient
 // Modificar aplica PUT /clientes/{id}, también a un cliente inactivo.
 func (s *Servicio) Modificar(ctx context.Context, actor Actor, id uuid.UUID, version int, d dominio.DatosCliente) (dominio.Cliente, error) {
 	d = d.Normalizar()
+	cache, err := s.enCache(ctx, d.Documento)
+	if err != nil {
+		return dominio.Cliente{}, err
+	}
 	var res dominio.Cliente
-	err := s.repo.EnTx(ctx, func(tx Tx) error {
+	err = s.repo.EnTx(ctx, func(tx Tx) error {
 		actual, err := tx.ClienteParaActualizar(ctx, id)
 		if err != nil {
 			return err
@@ -76,6 +104,9 @@ func (s *Servicio) Modificar(ctx context.Context, actor Actor, id uuid.UUID, ver
 		}
 		if err := validar(ctx, tx, d, id); err != nil {
 			return err
+		}
+		if nuevo.Documento != actual.Documento {
+			nuevo = nuevo.IniciarCondicion(cache, s.ahora())
 		}
 		if err := tx.GuardarCliente(ctx, nuevo, actor.Sub); err != nil {
 			return err

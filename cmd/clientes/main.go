@@ -3,7 +3,8 @@
 // Wiring: config → obs → verificador JWT (libs-go/auth, JWKS del IdP) →
 // migraciones (rol _owner: esquema + catálogo 06) → pools _app y _relay →
 // conexiones NATS del relay y de los consumidores (R86) → HTTP + relay del
-// outbox + consumidor de Organización, hasta SIGINT/SIGTERM.
+// outbox + consumidores de Organización y Caja + trabajador de la condición
+// SUNAT (si hay proveedor de consulta), hasta SIGINT/SIGTERM.
 //
 //	clientes          sirve
 //	clientes salud    GET /health/ready local (healthcheck del contenedor distroless)
@@ -30,21 +31,25 @@ import (
 	"github.com/sygns13/sisventas-v2-libs-go/idem"
 	"github.com/sygns13/sisventas-v2-libs-go/obs"
 
+	"github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/consulta"
 	httpapi "github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/http"
 	natsapi "github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/nats"
 	"github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/pg"
 	"github.com/sygns13/sisventas-v2-clientes/internal/aplicacion"
 	"github.com/sygns13/sisventas-v2-clientes/internal/permisos"
+	"github.com/sygns13/sisventas-v2-clientes/internal/trabajador"
 	"github.com/sygns13/sisventas-v2-clientes/migrations"
 )
 
 const nombre = "clientes"
 
 // Config del servicio (prefijo SV; 01-plataforma design §9). La del
-// verificador JWT se lee aparte con el prefijo SV_IDP (auth.Config).
+// verificador JWT se lee aparte con el prefijo SV_IDP (auth.Config) y la de la
+// consulta de RUC con SV_CONSULTA (consulta.Config).
 type Config struct {
-	HTTP httpx.Config
-	NATS eventos.Config
+	HTTP       httpx.Config
+	NATS       eventos.Config
+	Trabajador trabajador.Config
 
 	Env      string `env:"ENV" default:"local"`
 	DSNApp   string `env:"PG_DSN_APP" required:"true"`   // rol clientes_app (RLS)
@@ -88,6 +93,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	cfgConsulta, err := config.Load[consulta.Config]("SV_CONSULTA")
+	if err != nil {
+		return err
+	}
+	proveedor, err := consulta.Nuevo(cfgConsulta, cfg.Env)
+	if err != nil {
+		return err
+	}
 	cfgIdP.Politica = permisos.Politica()
 	verificador, err := auth.NewVerifier(ctx, cfgIdP)
 	if err != nil {
@@ -123,11 +136,22 @@ func run() error {
 	}
 	defer func() { _ = ncCons.Drain() }()
 
+	repo := pg.NuevoRepositorio(poolApp)
+	servicio := aplicacion.NuevoServicio(repo, aplicacion.ConConsulta(proveedor))
+	trab, err := trabajador.Nuevo(servicio, repo.ConBloqueo, cfg.Trabajador)
+	if err != nil {
+		return err
+	}
+	if err := trabajador.MedirDesconocida(repo.TotalDesconocida); err != nil {
+		return err
+	}
+
+	// El proveedor de RUC no está en /health/ready: sin él el servicio funciona (CLI-NF2).
 	cfg.HTTP.Checks = []httpx.Check{datos.Check(poolApp), eventos.Check(ncRelay), auth.Check(verificador)}
 	srv := httpx.NewServer(cfg.HTTP, httpapi.Rutas(httpapi.Opciones{
 		Autenticacion: auth.HTTPMiddleware(verificador),
 		Idempotencia:  idem.Middleware(poolApp, idem.Opciones{}),
-		Clientes:      aplicacion.NuevoServicio(pg.NuevoRepositorio(poolApp)),
+		Clientes:      servicio,
 	}))
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -138,6 +162,11 @@ func run() error {
 	g.Go(func() error { return eventos.RunRelay(gctx, poolRelay, jsRelay, eventos.RelayOpts{}) })
 	g.Go(func() error { return natsapi.ConsumirOrganizacion(gctx, jsCons, poolApp) })
 	g.Go(func() error { return natsapi.ConsumirCaja(gctx, jsCons, poolApp) })
+	if proveedor.Configurada() {
+		g.Go(func() error { return trab.Ejecutar(gctx) })
+	} else {
+		slog.InfoContext(ctx, "sin proveedor de consulta de RUC: la condición SUNAT se registra a mano")
+	}
 	return g.Wait()
 }
 

@@ -3,10 +3,12 @@ package httpapi_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -30,6 +32,9 @@ type doble struct {
 	activo  bool
 	linea   dominio.Dinero
 	n       int
+
+	condicion string
+	estado    *string
 }
 
 func (d *doble) AsignarCredito(_ context.Context, a aplicacion.Actor, id uuid.UUID, v int, linea dominio.Dinero, bloqueado bool) (dominio.Cliente, error) {
@@ -54,6 +59,23 @@ func (d *doble) Modificar(_ context.Context, a aplicacion.Actor, id uuid.UUID, v
 func (d *doble) CambiarEstado(_ context.Context, a aplicacion.Actor, _ uuid.UUID, activo bool) error {
 	d.actor, d.activo, d.n = a, activo, d.n+1
 	return d.err
+}
+
+func (d *doble) RegistrarCondicion(_ context.Context, a aplicacion.Actor, id uuid.UUID, v int, condicion string, estado *string) (dominio.Cliente, error) {
+	d.actor, d.version, d.condicion, d.estado, d.n = a, v, condicion, estado, d.n+1
+	c := dominio.NuevoCliente(id, dominio.DatosCliente{})
+	c.Version, c.Condicion.Condicion = v+1, dominio.CondicionSunat(condicion)
+	return c, d.err
+}
+
+func (d *doble) PedirCondicion(context.Context, uuid.UUID) error {
+	d.n++
+	return d.err
+}
+
+func (d *doble) Contribuyente(_ context.Context, ruc string) (dominio.Contribuyente, error) {
+	d.n++
+	return dominio.Contribuyente{RUC: ruc, RazonSocial: "ACME", Condicion: dominio.Habido, ConsultadoEn: time.Unix(0, 0)}, d.err
 }
 
 const (
@@ -192,6 +214,11 @@ func TestRutas_Errores(t *testing.T) {
 		"sin crédito":      {dominio.ErrRequiereCredito, 403, "permiso de crédito", ""},
 		"no encontrado":    {dominio.ErrNoEncontrado, 404, "", ""},
 		"versión":          {dominio.ErrVersion, 412, "", ""},
+		"no es RUC":        {dominio.ErrNoEsRUC, 422, "no es un RUC", `"errors"`},
+		"no figura":        {aplicacion.ErrNoFigura, 404, "padrón", ""},
+		"sin proveedor":    {aplicacion.ErrSinProveedor, 503, "no está configurada", ""},
+		"proveedor caído":  {fmt.Errorf("%w: http_500", aplicacion.ErrProveedor), 503, "a mano", "http_500"},
+		"en pausa":         {aplicacion.ErrProveedorEnPausa, 503, "a mano", ""},
 		"interno":          {errors.New("detalle interno"), 500, "", "detalle interno"},
 	} {
 		t.Run(nombre, func(t *testing.T) {
@@ -248,6 +275,72 @@ func TestRutas_Credito(t *testing.T) {
 			cab = []string{"If-Match", c.ifMatch}
 		}
 		if rec := pedir(t, h, "PUT", c.ruta, adm, c.cuerpo, cab...); rec.Code != c.want || !strings.Contains(rec.Body.String(), c.contiene) {
+			t.Errorf("%s: %d %s", nombre, rec.Code, rec.Body)
+		}
+	}
+	if d.n != 0 {
+		t.Fatalf("%d peticiones inválidas llegaron al caso de uso", d.n)
+	}
+}
+
+// Condición SUNAT (H-CLI-03): permisos, petición y respuesta.
+func TestRutas_Condicion(t *testing.T) {
+	d, idp, h := montar(t)
+	uno := "/clientes/" + idFijo + "/condicion-sunat"
+	const bien = `{"condicionSunat":"NO_HABIDO","estadoContribuyente":"ACTIVO"}`
+	todos := []string{"empresa-owner", "empresa-admin", "vendedor", "cajero", "almacenero", "reportes-lectura"}
+	for _, c := range []struct {
+		metodo, ruta string
+		ok, pasan    int // estado, y cuántos roles de todos lo tienen
+	}{
+		{"PUT", uno, 200, 2}, {"POST", uno + "/actualizar", 202, 4}, {"GET", "/contribuyentes/20131312955", 200, 4},
+	} {
+		for i, rol := range todos {
+			d.n = 0
+			want := c.ok
+			if i >= c.pasan {
+				want = 403
+			}
+			rec := pedir(t, h, c.metodo, c.ruta, idp.Firmar(idp.Usuario(testkit.TenantA, rol)), bien, "If-Match", `"3"`)
+			if rec.Code != want || (d.n == 1) != (want == c.ok) {
+				t.Errorf("%s %s como %s: %d %s", c.metodo, c.ruta, rol, rec.Code, rec.Body)
+			}
+		}
+		if rec := pedir(t, h, c.metodo, c.ruta, "", bien, "If-Match", `"3"`); rec.Code != 401 {
+			t.Errorf("%s sin token: %d", c.ruta, rec.Code)
+		}
+	}
+
+	adm := idp.Firmar(idp.Usuario(testkit.TenantA, "empresa-admin"))
+	rec := pedir(t, h, "PUT", uno, adm, bien, "If-Match", `"3"`)
+	if rec.Header().Get("ETag") != `"4"` || d.version != 3 || d.condicion != "NO_HABIDO" || *d.estado != "ACTIVO" || d.actor.Sub == "" ||
+		!strings.Contains(rec.Body.String(), `"condicionSunat":"NO_HABIDO"`) {
+		t.Fatalf("%v %s %+v", rec.Header(), rec.Body, d)
+	}
+	rec = pedir(t, h, "GET", "/contribuyentes/20131312955", adm, "")
+	const want = `{"ruc":"20131312955","razonSocial":"ACME","direccion":null,"ubigeo":null,"condicionSunat":"HABIDO","estadoContribuyente":null,"consultadoEn":"1970-01-01T00:00:00Z"}`
+	if rec.Body.String() != want || rec.Header().Get("ETag") != "" {
+		t.Fatalf("%v %s", rec.Header(), rec.Body)
+	}
+
+	d.n = 0
+	for nombre, c := range map[string]struct {
+		metodo, ruta, cuerpo, ifMatch string
+		want                          int
+		contiene                      string
+	}{
+		"sin If-Match":       {"PUT", uno, bien, "", 400, "If-Match"},
+		"JSON roto":          {"PUT", uno, `{`, `"1"`, 400, ""},
+		"vacío":              {"PUT", uno, `{}`, `"1"`, 422, `"condicionSunat":["Es obligatorio."]`},
+		"fuente no se pone":  {"PUT", uno, `{"condicionSunat":"HABIDO","fuente":"API"}`, `"1"`, 422, `"fuente"`},
+		"id que no es UUID":  {"PUT", "/clientes/33/condicion-sunat", bien, `"1"`, 404, ""},
+		"actualizar, sin id": {"POST", "/clientes/33/condicion-sunat/actualizar", "", "", 404, ""},
+	} {
+		var cab []string
+		if c.ifMatch != "" {
+			cab = []string{"If-Match", c.ifMatch}
+		}
+		if rec := pedir(t, h, c.metodo, c.ruta, adm, c.cuerpo, cab...); rec.Code != c.want || !strings.Contains(rec.Body.String(), c.contiene) {
 			t.Errorf("%s: %d %s", nombre, rec.Code, rec.Body)
 		}
 	}

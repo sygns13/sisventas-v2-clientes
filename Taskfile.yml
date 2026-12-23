@@ -63,8 +63,8 @@ tasks:
     cmds: [go test -count=1 ./internal/contratos]
 
   up:
-    desc: Construye y levanta el servicio en el stack local (requiere `task up:identidad` en plataforma; o todo junto con `task up:clientes` allí)
-    cmds: ['task -d ../plataforma servicio:up SVC={{.SVC}}']
+    desc: Construye y levanta el servicio y el simulador de consulta de RUC en el stack local (requiere `task up:identidad` en plataforma; o todo junto con `task up:clientes` allí)
+    cmds: ['task -d ../plataforma servicio:up SVC="{{.SVC}} simulador-ruc"']
 
   logs:
     desc: Logs del contenedor
@@ -72,5 +72,5 @@ tasks:
     cmds: ['docker logs -f --tail 200 sisventas-v2-{{.SVC}}-1']
 
   e2e:
-    desc: "Punta a punta por Traefik: 401 en el borde, alta, modificación y desactivación con token real, eventos en NATS (T9 la amplía)"
+    desc: "Punta a punta por Traefik: 401 en el borde, alta, modificación, desactivación y condición SUNAT (simulador) con token real, eventos en NATS (T9 la amplía)"
     cmds: [go test -tags e2e -count=1 -v ./test/e2e]
