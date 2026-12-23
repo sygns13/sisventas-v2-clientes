@@ -1,0 +1,50 @@
+# gqlgen (ADR-008; Federation v2.5): `task gql:gen` regenera generado/ desde la copia versionada del SDL
+# (contratos/graphql, task contratos:sync). Resolvers a mano en *.resolvers.go (gqlgen conserva su cuerpo).
+schema:
+  - ../../../contratos/graphql/clientes.graphql
+exec:
+  filename: generado/exec.go
+  package: generado
+federation:
+  filename: generado/federation.go
+  package: generado
+  version: 2
+  # _entities: una llamada por tipo con todas sus representaciones (GQL-R2), sin tocar el SDL del contrato (R233).
+  options:
+    entity_resolver_multi: true
+model:
+  filename: generado/modelos.go
+  package: generado
+resolver:
+  layout: follow-schema
+  dir: .
+  package: graphqlapi
+  filename_template: "{name}.resolvers.go"
+  type: Resolver
+omit_gqlgen_version_in_file_notice: true
+omit_getters: true
+models:
+  ID:
+    model:
+      - github.com/99designs/gqlgen/graphql.ID
+      - github.com/99designs/gqlgen/graphql.UUID
+  Int:
+    model: github.com/99designs/gqlgen/graphql.Int
+  # La vista ya trae los montos como texto exacto (ADR-013) y los enums con los valores del contrato.
+  Decimal:
+    model: github.com/99designs/gqlgen/graphql.String
+  DateTime:
+    model: github.com/99designs/gqlgen/graphql.Time
+  CondicionSunat:
+    model: github.com/99designs/gqlgen/graphql.String
+  MotivoBloqueoCredito:
+    model: github.com/99designs/gqlgen/graphql.String
+  Credito:
+    model: github.com/sygns13/sisventas-v2-clientes/internal/aplicacion.CreditoVista
+  TipoDocumentoIdentidad:
+    model: github.com/sygns13/sisventas-v2-clientes/internal/aplicacion.TipoDocumento
+  # Entidad federada: tipo propio con IsEntity.
+  Cliente:
+    model: github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/graphql/modelo.Cliente
+    fields:
+      tipoDocumento: { resolver: true }

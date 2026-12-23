@@ -16,6 +16,15 @@ const (
 	Editar = "clientes:editar"
 	// Credito: línea, bloqueo y condición SUNAT manual (P-CLI-03).
 	Credito = "clientes:credito"
+
+	// Solo cuentas de servicio, en el gRPC interno (T7).
+
+	// LeerReplica: ObtenerClientes y ListarClientesTenant.
+	LeerReplica = "clientes:replica-leer"
+	// Snapshots: pedir ClientesSnapshot de tenants concretos.
+	Snapshots = "clientes:snapshots"
+	// SnapshotsTodos: además, pedirlo sin indicar tenants (= todos).
+	SnapshotsTodos = "clientes:snapshots-todos"
 )
 
 //go:embed politica.yaml

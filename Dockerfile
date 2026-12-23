@@ -27,5 +27,5 @@ ENTRYPOINT ["/simulador-ruc"]
 FROM ${SV_IMG_DISTROLESS}
 COPY --from=build /out/clientes /clientes
 USER 65532:65532
-EXPOSE 8080
+EXPOSE 8080 9090
 ENTRYPOINT ["/clientes"]

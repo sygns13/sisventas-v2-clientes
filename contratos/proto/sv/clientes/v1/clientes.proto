@@ -1,0 +1,115 @@
+syntax = "proto3";
+
+// Clientes: gRPC interno (05-clientes design §3.2; ADR-003). Para reconstruir
+// réplicas y verificar la migración: en operación normal los consumidores leen
+// su réplica (ADR-015). Llamado con cuentas de servicio (02 design §2); el
+// tenant viaja en la petición solo para ellas (IDN-R2). Lleva datos personales:
+// no registrar los mensajes en logs (CLI-NF3).
+package sv.clientes.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// ClientesService expone los clientes de un tenant y pide instantáneas.
+service ClientesService {
+  // ObtenerClientes devuelve los clientes pedidos, activos o no; los que no
+  // existen en el tenant se omiten.
+  rpc ObtenerClientes(ObtenerClientesRequest) returns (ObtenerClientesResponse);
+  // ListarClientesTenant envía todos los clientes del tenant, activos o no, uno por mensaje.
+  rpc ListarClientesTenant(ListarClientesTenantRequest) returns (stream ListarClientesTenantResponse);
+  // SolicitarSnapshots encola las páginas de ClientesSnapshot de cada tenant (ADR-015 §7).
+  rpc SolicitarSnapshots(SolicitarSnapshotsRequest) returns (SolicitarSnapshotsResponse);
+}
+
+message ObtenerClientesRequest {
+  // UUIDv7 del tenant.
+  string tenant_id = 1;
+  // UUIDv7 de los clientes; de 1 a 500 (fuera de rango → INVALID_ARGUMENT).
+  repeated string ids = 2;
+}
+
+message ObtenerClientesResponse {
+  // Sin orden garantizado.
+  repeated Cliente clientes = 1;
+}
+
+message ListarClientesTenantRequest {
+  // UUIDv7 del tenant.
+  string tenant_id = 1;
+}
+
+message ListarClientesTenantResponse {
+  Cliente cliente = 1;
+}
+
+message SolicitarSnapshotsRequest {
+  // Tenants a publicar; vacío = todos (solo svc-migracion).
+  repeated string tenant_ids = 1;
+}
+
+message SolicitarSnapshotsResponse {
+  // Eventos ClientesSnapshot (páginas) encolados en el outbox.
+  int32 eventos_encolados = 1;
+}
+
+// Cliente: mismo contenido que el data de los eventos Cliente*.v1.
+message Cliente {
+  // UUIDv7.
+  string id = 1;
+  // Catálogo SUNAT 06.
+  string tipo_documento = 2;
+  // Normalizado; "-" en Clientes varios (R370).
+  string numero_documento = 3;
+  string nombre = 4;
+  optional string nombre_comercial = 5;
+  optional string direccion = 6;
+  // Código de distrito INEI, 6 dígitos.
+  optional string ubigeo = 7;
+  // Hasta 3.
+  repeated string correos = 8;
+  optional string telefono = 9;
+  // Cliente genérico del tenant (CLI-R4).
+  bool es_clientes_varios = 10;
+  CondicionSunat condicion_sunat = 11;
+  // Estado en el padrón (ACTIVO, BAJA…).
+  optional string estado_contribuyente = 12;
+  // Ausente = nunca consultada.
+  google.protobuf.Timestamp condicion_consultada_en = 13;
+  Credito credito = 14;
+  bool activo = 15;
+  // Concurrencia optimista (ETag); también sube con el crédito usado.
+  int32 version = 16;
+}
+
+enum CondicionSunat {
+  CONDICION_SUNAT_UNSPECIFIED = 0;
+  CONDICION_SUNAT_HABIDO = 1;
+  CONDICION_SUNAT_NO_HABIDO = 2;
+  // El documento no es un RUC.
+  CONDICION_SUNAT_NO_APLICA = 3;
+  // Aún no se consultó.
+  CONDICION_SUNAT_DESCONOCIDO = 4;
+}
+
+// Credito del cliente (CLI-R3). Montos en soles (PEN) como string decimal (ADR-013).
+message Credito {
+  string linea = 1;
+  // Saldo por cobrar según Caja.
+  string usado = 2;
+  // máx(0, linea − usado); 0 si está bloqueado.
+  string disponible = 3;
+  // Equivale a motivo_bloqueo distinto de UNSPECIFIED.
+  bool bloqueado = 4;
+  // Bloqueo puesto por un usuario, aunque el motivo sea otro.
+  bool bloqueo_manual = 5;
+  // Si hay varios, el primero en el orden del enum.
+  MotivoBloqueo motivo_bloqueo = 6;
+}
+
+enum MotivoBloqueo {
+  // Crédito disponible para usar.
+  MOTIVO_BLOQUEO_UNSPECIFIED = 0;
+  MOTIVO_BLOQUEO_NO_HABIDO = 1;
+  MOTIVO_BLOQUEO_BLOQUEO_MANUAL = 2;
+  // Línea 0: solo contado.
+  MOTIVO_BLOQUEO_SIN_LINEA = 3;
+}

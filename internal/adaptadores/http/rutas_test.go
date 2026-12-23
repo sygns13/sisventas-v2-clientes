@@ -96,7 +96,7 @@ func montar(t *testing.T) (*doble, *authkit.IdP, http.Handler) {
 	}
 	d := &doble{}
 	return d, idp, httpx.Handler(httpx.Config{}, httpapi.Rutas(httpapi.Opciones{
-		Autenticacion: auth.HTTPMiddleware(v), Idempotencia: sinIdem, Clientes: d,
+		Autenticacion: auth.HTTPMiddleware(v), Idempotencia: sinIdem, Clientes: d, GraphQL: http.NotFoundHandler(),
 	}))
 }
 
@@ -352,6 +352,7 @@ func TestRutas_Condicion(t *testing.T) {
 func TestRutas_OpcionesObligatorias(t *testing.T) {
 	for i, opt := range []httpapi.Opciones{
 		{}, {Autenticacion: sinIdem}, {Autenticacion: sinIdem, Idempotencia: sinIdem},
+		{Autenticacion: sinIdem, Idempotencia: sinIdem, Clientes: &doble{}},
 	} {
 		func() {
 			defer func() {

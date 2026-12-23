@@ -1,0 +1,18 @@
+# Stubs Go del gRPC interno de Clientes (T7) desde la copia versionada contratos/proto (task contratos:sync).
+# Plugins locales (versiones en Taskfile.yml, task proto:gen): sin BSR ni internet en la generación.
+# Salida versionada en internal/adaptadores/grpc/pb (como sqlc).
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/grpc/pb
+inputs:
+  - directory: contratos/proto
+plugins:
+  - local: protoc-gen-go
+    out: internal/adaptadores/grpc/pb
+    opt: paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: internal/adaptadores/grpc/pb
+    opt: paths=source_relative

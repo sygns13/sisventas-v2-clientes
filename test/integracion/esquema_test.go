@@ -308,11 +308,11 @@ func TestRestricciones(t *testing.T) {
 func TestBusqueda_ColumnaGenerada(t *testing.T) {
 	e := nuevoEntorno(t)
 	e.sembrar(t, testkit.TenantA)
-	for consulta, want := range map[string]int{"libreria": 1, "ÑANDÚ": 1, "20131312955": 1, "ferreteria": 0} {
+	for consulta, want := range map[string]int{"libreria": 1, "ÑANDÚ": 1, "3131295": 1, "%": 0, "ferreteria": 0} {
 		var n int
 		err := e.enTenant(t.Context(), testkit.TenantA, func(tx pgx.Tx) error {
 			return tx.QueryRow(t.Context(),
-				"SELECT count(*) FROM clientes WHERE busqueda @@ plainto_tsquery('simple', unaccent_inmutable($1))", consulta).Scan(&n)
+				"SELECT count(*) FROM clientes WHERE texto_busqueda LIKE ALL (patrones_busqueda($1))", []string{consulta}).Scan(&n)
 		})
 		if err != nil || n != want {
 			t.Errorf("%q: %d clientes (se esperan %d), err=%v", consulta, n, want, err)

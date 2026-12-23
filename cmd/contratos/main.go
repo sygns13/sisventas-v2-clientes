@@ -1,5 +1,5 @@
 // Comando contratos: copia del repo contratos a este repo lo que usa Clientes
-// (JSON Schema de eventos), con manifiesto SHA-256 (task contratos:sync).
+// (JSON Schema de eventos, proto y SDL del subgrafo), con manifiesto SHA-256 (task contratos:sync).
 //
 //	go run ./cmd/contratos [-origen ../contratos] [-destino contratos]
 package main
@@ -18,7 +18,7 @@ func main() {
 	destino := flag.String("destino", "contratos", "copias versionadas en este repo")
 	flag.Parse()
 
-	for dir, c := range map[string]contratos.Copia{"eventos": contratos.Eventos} {
+	for dir, c := range map[string]contratos.Copia{"eventos": contratos.Eventos, "proto": contratos.Proto, "graphql": contratos.GraphQL} {
 		de, a := filepath.Join(*origen, dir), filepath.Join(*destino, dir)
 		if err := c.Copiar(de, a); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)

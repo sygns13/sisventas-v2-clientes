@@ -1,0 +1,104 @@
+# Subgrafo de lectura de Clientes (05-clientes design §3.3; ADR-008, Cosmo).
+# Tenant siempre del token (CLI-R6); toda consulta requiere clientes:leer (requirements §5.1).
+extend schema @link(url: "https://specs.apollo.dev/federation/v2.5", import: ["@key", "@shareable"])
+
+type Query {
+  """
+  Búsqueda por nombre o número de documento (H-CLI-05). activo: null = todos. pagina empieza en 0.
+  """
+  clientes(buscar: String, activo: Boolean = true, pagina: Int = 0, tamano: Int = 20): ClientePagina!
+  cliente(id: ID!): Cliente
+  "Por tipo (catálogo SUNAT 06) y número, activo o no (L2). El número se normaliza antes de buscar."
+  clientePorDocumento(tipoDocumento: ID!, numero: String!): Cliente
+  "El cliente genérico del tenant (H-CLI-04)."
+  clientesVarios: Cliente!
+}
+
+type Cliente @key(fields: "id") {
+  id: ID!
+  tipoDocumento: TipoDocumentoIdentidad!
+  numeroDocumento: String!
+  "Nombre o razón social."
+  nombre: String!
+  nombreComercial: String
+  direccion: String
+  "Código de distrito INEI."
+  ubigeo: String
+  correos: [String!]!
+  telefono: String
+  "Inmutable y sin crédito (CLI-R4)."
+  esClientesVarios: Boolean!
+  condicionSunat: CondicionSunat!
+  "Estado en el padrón (ACTIVO, BAJA…)."
+  estadoContribuyente: String
+  condicionConsultadaEn: DateTime
+  credito: Credito!
+  activo: Boolean!
+  "Para If-Match en los PUT de /clientes/{id}."
+  version: Int!
+}
+
+# Extensiones previstas de otros subgrafos (cada uno las define en su propio SDL):
+#   09-ventas (design §3.3):
+#     extend type Cliente @key(fields: "id") {
+#       id: ID! @external
+#       ultimosComprobantes(limite: Int = 5): [ComprobanteResumen!]!
+#       ultimaCompra: Date
+#     }
+#   10-caja (design §3.3):
+#     extend type Cliente @key(fields: "id") {
+#       id: ID! @external
+#       saldoPorCobrar: Decimal!
+#       antiguedad: AntiguedadSaldo!
+#     }
+
+"Soles (PEN). CLI-R3."
+type Credito {
+  linea: Decimal!
+  usado: Decimal!
+  "máx(0, linea − usado); 0 si está bloqueado."
+  disponible: Decimal!
+  "Equivale a motivoBloqueo distinto de null."
+  bloqueado: Boolean!
+  "Bloqueo puesto por un usuario, aunque el motivo sea otro."
+  bloqueoManual: Boolean!
+  "Si hay varios, el primero en el orden del enum."
+  motivoBloqueo: MotivoBloqueoCredito
+}
+
+"Catálogo SUNAT 06. Compartido con organizacion: los dos cargan la misma versión de contratos/catalogos (R373)."
+type TipoDocumentoIdentidad @shareable {
+  codigo: ID!
+  abreviatura: String!
+  descripcion: String!
+  longitudMin: Int
+  longitudMax: Int
+  soloDigitos: Boolean!
+}
+
+type ClientePagina {
+  items: [Cliente!]!
+  total: Int!
+  pagina: Int!
+  tamano: Int!
+}
+
+enum CondicionSunat {
+  HABIDO
+  NO_HABIDO
+  "El documento no es un RUC."
+  NO_APLICA
+  "Aún no se consultó."
+  DESCONOCIDO
+}
+
+enum MotivoBloqueoCredito {
+  NO_HABIDO
+  BLOQUEO_MANUAL
+  "Línea 0: solo contado."
+  SIN_LINEA
+}
+
+scalar DateTime
+"String decimal (ADR-013)."
+scalar Decimal
