@@ -32,8 +32,10 @@ func aCliente(f sqlc.ClienteParaActualizarRow) (dominio.Cliente, error) {
 			Condicion: dominio.CondicionSunat(f.CondicionSunat), Estado: deTexto(f.EstadoContribuyente),
 			ConsultadaEn: deInstante(f.CondicionConsultadaEn), Fuente: deTexto(f.CondicionFuente),
 		},
-		Credito: dominio.Credito{Linea: linea, Usado: usado, BloqueoManual: f.CreditoBloqueado},
-		Activo:  f.Activo, Version: int(f.Version),
+		Credito: dominio.Credito{
+			Linea: linea, BloqueoManual: f.CreditoBloqueado, Usado: usado, UsadoVersion: f.CreditoUsadoVersion,
+		},
+		Activo: f.Activo, Version: int(f.Version),
 	}, nil
 }
 
@@ -70,6 +72,10 @@ func deInt2(n pgtype.Int2) *int {
 		return nil
 	}
 	return new(int(n.Int16))
+}
+
+func aNumeric(d dominio.Dinero) pgtype.Numeric {
+	return pgtype.Numeric{Int: big.NewInt(int64(d)), Exp: -dominio.EscalaDinero, Valid: true}
 }
 
 // deNumeric convierte sin pasar por float (ADR-013). Las columnas son

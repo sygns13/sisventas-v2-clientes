@@ -1,8 +1,8 @@
 // Package contratos mantiene copias versionadas de los contratos de Clientes,
 // con un manifiesto SHA-256 cada una, como la copia de catálogos (R180):
 //
-//   - Eventos: JSON Schema de contratos/eventos (_comun, _tipos/clientes y
-//     clientes/) en contratos/eventos/. Las pruebas de contrato de eventos
+//   - Eventos: JSON Schema de contratos/eventos (_comun, _tipos/clientes,
+//     clientes/ y los que consume de caja/) en contratos/eventos/. Las pruebas de contrato de eventos
 //     validan contra esta copia, así que corren también en la CI del servicio
 //     (donde no está el repo contratos).
 //
@@ -39,10 +39,11 @@ type Copia struct {
 	Incluir []string
 }
 
-// Eventos: JSON Schema de los eventos de Clientes.
+// Eventos: JSON Schema de los eventos de Clientes y del saldo de Caja que
+// consume: las pruebas validan con él lo que publica el productor falso.
 var Eventos = Copia{
 	Nombre: "esquemas", Sync: "task contratos:sync", Sufijo: ".schema.json",
-	Incluir: []string{"_comun/", "_tipos/clientes.v1.schema.json", "clientes/"},
+	Incluir: []string{"_comun/", "_tipos/clientes.v1.schema.json", "clientes/", "caja/SaldoClienteActualizado.v1.schema.json"},
 }
 
 func (c Copia) incluido(rel string) bool {
@@ -198,8 +199,9 @@ func (c Copia) Manifiesto(dir string) (map[string]string, error) {
 
 // Validador compila los esquemas de evento de dir.
 type Validador struct {
-	dir string
-	c   *jsonschema.Compiler
+	dir   string
+	copia map[string]bool // archivos de la copia
+	c     *jsonschema.Compiler
 }
 
 // NuevoValidador verifica la copia de dir y prepara el compilador (draft
@@ -208,20 +210,32 @@ func NuevoValidador(dir string) (*Validador, error) {
 	if err := Verificar(dir); err != nil {
 		return nil, err
 	}
+	archivos, err := Archivos(dir)
+	if err != nil {
+		return nil, err
+	}
+	copia := map[string]bool{}
+	for _, rel := range archivos {
+		copia[rel] = true
+	}
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
 	c.AssertFormat()
-	return &Validador{dir: dir, c: c}, nil
+	return &Validador{dir: dir, copia: copia, c: c}, nil
 }
 
 // Validar valida el sobre JSON de un evento contra el esquema de su type
-// (pe.sisventas.clientes.<Evento>.v<N> → clientes/<Evento>.v<N>.schema.json).
+// (pe.sisventas.<contexto>.<Evento>.v<N> → <contexto>/<Evento>.v<N>.schema.json).
 func (v *Validador) Validar(tipo string, sobre []byte) error {
 	partes := strings.Split(tipo, ".")
-	if len(partes) != 5 || partes[0] != "pe" || partes[1] != "sisventas" || partes[2] != "clientes" {
-		return fmt.Errorf("contratos: type %q no es de clientes", tipo)
+	if len(partes) != 5 || partes[0] != "pe" || partes[1] != "sisventas" {
+		return fmt.Errorf("contratos: type %q inválido", tipo)
 	}
-	abs, err := filepath.Abs(filepath.Join(v.dir, "clientes", partes[3]+"."+partes[4]+".schema.json"))
+	rel := partes[2] + "/" + partes[3] + "." + partes[4] + ".schema.json"
+	if !v.copia[rel] {
+		return fmt.Errorf("contratos: type %q no está en la copia", tipo)
+	}
+	abs, err := filepath.Abs(filepath.Join(v.dir, filepath.FromSlash(rel)))
 	if err != nil {
 		return err
 	}

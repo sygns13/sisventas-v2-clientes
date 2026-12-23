@@ -17,6 +17,7 @@ import (
 type Clientes interface {
 	Crear(ctx context.Context, actor aplicacion.Actor, d dominio.DatosCliente) (dominio.Cliente, error)
 	Modificar(ctx context.Context, actor aplicacion.Actor, id uuid.UUID, version int, d dominio.DatosCliente) (dominio.Cliente, error)
+	AsignarCredito(ctx context.Context, actor aplicacion.Actor, id uuid.UUID, version int, linea dominio.Dinero, bloqueado bool) (dominio.Cliente, error)
 	CambiarEstado(ctx context.Context, actor aplicacion.Actor, id uuid.UUID, activo bool) error
 }
 
@@ -95,6 +96,49 @@ func (h handlers) modificar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := h.cli.Modificar(r.Context(), actor(r), id, version, d)
+	if err != nil {
+		escribirError(w, r, err)
+		return
+	}
+	escribirJSON(w, r, http.StatusOK, c.Version, aplicacion.VistaCliente(c))
+}
+
+// creditoJSON = CreditoCambio del contrato.
+type creditoJSON struct {
+	LineaCredito     *string `json:"lineaCredito"`
+	CreditoBloqueado *bool   `json:"creditoBloqueado"`
+}
+
+// PUT /clientes/{id}/credito, con If-Match.
+func (h handlers) credito(w http.ResponseWriter, r *http.Request) {
+	id, err := idRecurso(r)
+	if err != nil {
+		escribirError(w, r, err)
+		return
+	}
+	version, err := leerIfMatch(r)
+	if err != nil {
+		escribirError(w, r, err)
+		return
+	}
+	var j creditoJSON
+	if err := leerJSON(w, r, &j); err != nil {
+		escribirError(w, r, err)
+		return
+	}
+	errs := dominio.Errores{}
+	obligatorios(errs, map[string]bool{"lineaCredito": j.LineaCredito == nil, "creditoBloqueado": j.CreditoBloqueado == nil})
+	var linea dominio.Dinero
+	if j.LineaCredito != nil {
+		if linea, err = dominio.ParseDinero(*j.LineaCredito); err != nil {
+			errs.Agregar("lineaCredito", "Debe ser un monto en soles, 0 o más, con hasta 2 decimales.")
+		}
+	}
+	if err := errs.Err(); err != nil {
+		escribirError(w, r, err)
+		return
+	}
+	c, err := h.cli.AsignarCredito(r.Context(), actor(r), id, version, linea, *j.CreditoBloqueado)
 	if err != nil {
 		escribirError(w, r, err)
 		return

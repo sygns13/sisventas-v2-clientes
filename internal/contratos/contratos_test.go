@@ -84,6 +84,8 @@ func TestIncluido(t *testing.T) {
 		"_tipos/organizacion.v1.schema.json":          false,
 		"clientes/ClienteRegistrado.v1.schema.json":   true,
 		"clientes/ejemplos/ClienteRegistrado.v1.json": false,
+		"caja/SaldoClienteActualizado.v1.schema.json": true,
+		"caja/CobroRegistrado.v1.schema.json":         false,
 		"ventas/VentaConfirmada.v1.schema.json":       false,
 	} {
 		if got := incluido(rel); got != want {
@@ -98,10 +100,14 @@ func TestValidador(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ejemplo := filepath.Join(dirContratos, "clientes", "ejemplos", "ClienteActualizado.v1.json")
-	if b, err := os.ReadFile(ejemplo); err == nil {
-		if err := v.Validar("pe.sisventas.clientes.ClienteActualizado.v1", b); err != nil {
-			t.Fatalf("el ejemplo del contrato no valida: %v", err)
+	for ejemplo, tipo := range map[string]string{
+		"clientes/ejemplos/ClienteActualizado.v1.json":  "pe.sisventas.clientes.ClienteActualizado.v1",
+		"caja/ejemplos/SaldoClienteActualizado.v1.json": "pe.sisventas.caja.SaldoClienteActualizado.v1",
+	} {
+		if b, err := os.ReadFile(filepath.Join(dirContratos, filepath.FromSlash(ejemplo))); err == nil {
+			if err := v.Validar(tipo, b); err != nil {
+				t.Fatalf("el ejemplo del contrato no valida: %v", err)
+			}
 		}
 	}
 	if err := v.Validar("pe.sisventas.clientes.ClienteRegistrado.v1", []byte(`{"specversion":"1.0"}`)); err == nil {

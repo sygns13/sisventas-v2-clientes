@@ -137,6 +137,7 @@ func run() error {
 	})
 	g.Go(func() error { return eventos.RunRelay(gctx, poolRelay, jsRelay, eventos.RelayOpts{}) })
 	g.Go(func() error { return natsapi.ConsumirOrganizacion(gctx, jsCons, poolApp) })
+	g.Go(func() error { return natsapi.ConsumirCaja(gctx, jsCons, poolApp) })
 	return g.Wait()
 }
 

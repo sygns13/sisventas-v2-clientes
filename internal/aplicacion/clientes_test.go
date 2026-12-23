@@ -19,6 +19,7 @@ import (
 type memoria struct {
 	clientes map[uuid.UUID]dominio.Cliente
 	eventos  []aplicacion.Evento
+	audit    []aplicacion.Auditoria
 	actor    string
 	carrera  *dominio.Cliente // otro cliente que aparece al escribir
 	fallo    map[string]error // método → error
@@ -78,6 +79,22 @@ func (m *memoria) InsertarCliente(_ context.Context, c dominio.Cliente, actor st
 
 func (m *memoria) GuardarCliente(_ context.Context, c dominio.Cliente, actor string) error {
 	return m.escribir(c, actor)
+}
+
+func (m *memoria) GuardarCredito(_ context.Context, c dominio.Cliente, actor string) error {
+	return m.escribir(c, actor)
+}
+
+func (m *memoria) GuardarSaldo(_ context.Context, c dominio.Cliente) error {
+	return m.escribir(c, m.actor)
+}
+
+func (m *memoria) Auditar(_ context.Context, a aplicacion.Auditoria) error {
+	if err := m.fallo["auditar"]; err != nil {
+		return err
+	}
+	m.audit = append(m.audit, a)
+	return nil
 }
 
 func (m *memoria) InsertarClientesVarios(_ context.Context, c dominio.Cliente, actor string) (bool, error) {

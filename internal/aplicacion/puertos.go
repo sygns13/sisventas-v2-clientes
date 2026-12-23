@@ -32,10 +32,24 @@ type Tx interface {
 	// GuardarCliente guarda los datos, la condición, el estado y la versión;
 	// no el crédito.
 	GuardarCliente(ctx context.Context, c dominio.Cliente, actor string) error
+	// GuardarCredito guarda la línea, el bloqueo manual y la versión.
+	GuardarCredito(ctx context.Context, c dominio.Cliente, actor string) error
+	// GuardarSaldo guarda lo usado, su versión en Caja y la versión del
+	// cliente. No toca quién lo modificó: no lo pidió un usuario.
+	GuardarSaldo(ctx context.Context, c dominio.Cliente) error
+	// Auditar agrega una fila a la auditoría de crédito (solo alta).
+	Auditar(ctx context.Context, a Auditoria) error
 	// InsertarClientesVarios devuelve false si el tenant ya lo tiene (CLI-R4).
 	InsertarClientesVarios(ctx context.Context, c dominio.Cliente, actor string) (bool, error)
 	// Publicar encola los eventos en el outbox, en orden (ADR-015).
 	Publicar(ctx context.Context, evs ...Evento) error
+}
+
+// Auditoria de un cambio de crédito (H-CLI-02).
+type Auditoria struct {
+	Actor, Accion  string
+	ClienteID      uuid.UUID
+	Antes, Despues any
 }
 
 // Evento para el outbox: Data es el estado completo del agregado.

@@ -16,7 +16,7 @@ const clienteParaActualizar = `-- name: ClienteParaActualizar :one
 
 SELECT id, tipo_documento, numero_documento, nombre, nombre_comercial, direccion, ubigeo, correos, telefono,
        es_clientes_varios, condicion_sunat, estado_contribuyente, condicion_consultada_en, condicion_fuente,
-       linea_credito, credito_bloqueado, credito_usado, activo, version
+       linea_credito, credito_bloqueado, credito_usado, credito_usado_version, activo, version
   FROM clientes
  WHERE id = $1
    FOR UPDATE
@@ -40,6 +40,7 @@ type ClienteParaActualizarRow struct {
 	LineaCredito          pgtype.Numeric
 	CreditoBloqueado      bool
 	CreditoUsado          pgtype.Numeric
+	CreditoUsadoVersion   int64
 	Activo                bool
 	Version               int32
 }
@@ -67,6 +68,7 @@ func (q *Queries) ClienteParaActualizar(ctx context.Context, id uuid.UUID) (Clie
 		&i.LineaCredito,
 		&i.CreditoBloqueado,
 		&i.CreditoUsado,
+		&i.CreditoUsadoVersion,
 		&i.Activo,
 		&i.Version,
 	)
@@ -76,7 +78,7 @@ func (q *Queries) ClienteParaActualizar(ctx context.Context, id uuid.UUID) (Clie
 const clientePorDocumento = `-- name: ClientePorDocumento :one
 SELECT id, tipo_documento, numero_documento, nombre, nombre_comercial, direccion, ubigeo, correos, telefono,
        es_clientes_varios, condicion_sunat, estado_contribuyente, condicion_consultada_en, condicion_fuente,
-       linea_credito, credito_bloqueado, credito_usado, activo, version
+       linea_credito, credito_bloqueado, credito_usado, credito_usado_version, activo, version
   FROM clientes
  WHERE tipo_documento = $1 AND numero_documento = $2
 `
@@ -104,6 +106,7 @@ type ClientePorDocumentoRow struct {
 	LineaCredito          pgtype.Numeric
 	CreditoBloqueado      bool
 	CreditoUsado          pgtype.Numeric
+	CreditoUsadoVersion   int64
 	Activo                bool
 	Version               int32
 }
@@ -129,6 +132,7 @@ func (q *Queries) ClientePorDocumento(ctx context.Context, arg ClientePorDocumen
 		&i.LineaCredito,
 		&i.CreditoBloqueado,
 		&i.CreditoUsado,
+		&i.CreditoUsadoVersion,
 		&i.Activo,
 		&i.Version,
 	)
@@ -164,7 +168,7 @@ type GuardarClienteParams struct {
 	ID                    uuid.UUID
 }
 
-// Sin el crédito (T5): solo datos, condición, estado y versión.
+// Sin el crédito: solo datos, condición, estado y versión.
 func (q *Queries) GuardarCliente(ctx context.Context, arg GuardarClienteParams) (int64, error) {
 	result, err := q.db.Exec(ctx, guardarCliente,
 		arg.TipoDocumento,
@@ -182,6 +186,62 @@ func (q *Queries) GuardarCliente(ctx context.Context, arg GuardarClienteParams) 
 		arg.Activo,
 		arg.Version,
 		arg.Actor,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const guardarCredito = `-- name: GuardarCredito :execrows
+UPDATE clientes
+   SET linea_credito = $1, credito_bloqueado = $2, version = $3,
+       actualizado_en = now(), actualizado_por = $4
+ WHERE id = $5
+`
+
+type GuardarCreditoParams struct {
+	LineaCredito     pgtype.Numeric
+	CreditoBloqueado bool
+	Version          int32
+	Actor            pgtype.Text
+	ID               uuid.UUID
+}
+
+func (q *Queries) GuardarCredito(ctx context.Context, arg GuardarCreditoParams) (int64, error) {
+	result, err := q.db.Exec(ctx, guardarCredito,
+		arg.LineaCredito,
+		arg.CreditoBloqueado,
+		arg.Version,
+		arg.Actor,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const guardarSaldo = `-- name: GuardarSaldo :execrows
+UPDATE clientes
+   SET credito_usado = $1, credito_usado_version = $2, version = $3
+ WHERE id = $4
+`
+
+type GuardarSaldoParams struct {
+	CreditoUsado        pgtype.Numeric
+	CreditoUsadoVersion int64
+	Version             int32
+	ID                  uuid.UUID
+}
+
+// Proyección de Caja: actualizado_en/_por siguen siendo del último usuario que modificó el cliente.
+func (q *Queries) GuardarSaldo(ctx context.Context, arg GuardarSaldoParams) (int64, error) {
+	result, err := q.db.Exec(ctx, guardarSaldo,
+		arg.CreditoUsado,
+		arg.CreditoUsadoVersion,
+		arg.Version,
 		arg.ID,
 	)
 	if err != nil {

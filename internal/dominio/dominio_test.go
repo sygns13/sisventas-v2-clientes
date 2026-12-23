@@ -228,3 +228,79 @@ func TestErrores_SinDatosPersonales(t *testing.T) {
 		t.Fatal("sin errores debe ser nil")
 	}
 }
+
+func TestParseDinero(t *testing.T) {
+	for s, want := range map[string]Dinero{
+		"0": 0, "0.00": 0, "0.05": 5, "0.5": 50, "1500": 150000, "1500.5": 150050, "1500.00": 150000,
+		"9999999999999999.99": 999999999999999999,
+	} {
+		if d, err := ParseDinero(s); err != nil || d != want {
+			t.Errorf("%s: %d %v", s, d, err)
+		}
+	}
+	for _, s := range []string{"", " 1", "-1", "-0.01", "+1", "01", "1.", ".5", "1.005", "1,5", "1e3", "1\n", "NaN", "10000000000000000"} {
+		if d, err := ParseDinero(s); !errors.Is(err, ErrDinero) || d != 0 {
+			t.Errorf("%q aceptado: %d %v", s, d, err)
+		}
+	}
+}
+
+// H-CLI-02, R386, R387.
+func TestAsignarCredito(t *testing.T) {
+	c := NuevoCliente(uuid.New(), datos("6", ruc))
+	c.Activo = false // también en uno inactivo
+	c.Credito.Usado, c.Credito.UsadoVersion = 5000, 3
+	n, cambio, err := c.AsignarCredito(10000, false)
+	if err != nil || !cambio || n.Version != 2 || n.Activo || n.Disponible() != 5000 || n.Credito.Usado != 5000 || n.Credito.UsadoVersion != 3 {
+		t.Fatalf("%+v %v %v", n, cambio, err)
+	}
+	if x, cambio, err := n.AsignarCredito(10000, false); cambio || err != nil || x.Version != 2 {
+		t.Fatal(x.Version, cambio, err)
+	}
+	if n, cambio, _ = n.AsignarCredito(10000, true); !cambio || n.Version != 3 || n.MotivoBloqueo() != BloqueoManual || n.Disponible() != 0 {
+		t.Fatalf("%+v", n)
+	}
+	if n, _, _ = n.AsignarCredito(4000, false); n.MotivoBloqueo() != "" || n.Disponible() != 0 { // línea < usado
+		t.Fatalf("%+v", n)
+	}
+	// NO_HABIDO bloquea sin importar la línea.
+	n.Condicion.Condicion = NoHabido
+	if n, _, _ = n.AsignarCredito(900000, false); n.MotivoBloqueo() != BloqueoNoHabido || n.Disponible() != 0 {
+		t.Fatalf("%+v", n)
+	}
+	if _, cambio, err := NuevoClientesVarios(uuid.New()).AsignarCredito(0, false); cambio || !errors.Is(err, ErrInmutable) {
+		t.Fatal(cambio, err)
+	}
+}
+
+// H-CLI-02: un saldo viejo no hace retroceder lo usado (R385).
+func TestConSaldo(t *testing.T) {
+	c := NuevoCliente(uuid.New(), datos("6", ruc))
+	c.Credito.Linea = 10000
+	for i, x := range []struct {
+		saldo        Dinero
+		version      int64
+		nuevo        bool
+		usado        Dinero
+		usadoVersion int64
+		cliVersion   int
+	}{
+		{3000, 2, true, 3000, 2, 2},
+		{1000, 1, false, 3000, 2, 2}, // desordenado
+		{9000, 2, false, 3000, 2, 2}, // repetido
+		{3000, 5, true, 3000, 5, 2},  // mismo importe: solo su versión
+		{2000, 4, false, 3000, 5, 2},
+		{0, 6, true, 0, 6, 3}, // pagado
+	} {
+		var nuevo bool
+		if c, nuevo = c.ConSaldo(x.saldo, x.version); nuevo != x.nuevo || c.Credito.Usado != x.usado ||
+			c.Credito.UsadoVersion != x.usadoVersion || c.Version != x.cliVersion {
+			t.Fatalf("%d: %v %+v", i, nuevo, c)
+		}
+	}
+	// "Clientes varios" también lo proyecta y sigue sin crédito (R388).
+	v, nuevo := NuevoClientesVarios(uuid.New()).ConSaldo(500, 1)
+	if !nuevo || v.Credito.Usado != 500 || v.MotivoBloqueo() != BloqueoSinLinea || v.Disponible() != 0 {
+		t.Fatalf("%+v", v)
+	}
+}

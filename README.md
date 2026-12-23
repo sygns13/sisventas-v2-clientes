@@ -13,5 +13,5 @@ task catalogos:sync                 # copia ../contratos/catalogos y regenera la
 task contratos:sync                 # copia los JSON Schema de eventos de ../contratos
 ```
 
-API: `https://app.sisventas.localhost/api/clientes` (contrato en `contratos/openapi/clientes.v1.yaml`; crédito en T5, condición SUNAT en T6).
+API: `https://app.sisventas.localhost/api/clientes` (contrato en `contratos/openapi/clientes.v1.yaml`; condición SUNAT en T6).
 Guía de desarrollo: [CLAUDE.md](CLAUDE.md).
