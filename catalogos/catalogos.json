@@ -1,0 +1,19 @@
+{
+  "sunat-06": {
+    "descripcion": "Catálogo 06 de SUNAT: códigos de tipo de documento de identidad. Códigos y descripciones literales de la fuente; abreviatura y longitudes son datos propios (03-organizacion T2, ver README).",
+    "publicador": "Superintendencia Nacional de Aduanas y de Administración Tributaria (SUNAT)",
+    "version": "Anexo 8 consolidado, hoja Catálogos de AjustesValidacionesCPEv20261125.xlsx",
+    "fecha_fuente": "2026-11-25",
+    "urls": [
+      "https://cpe.sunat.gob.pe/",
+      "sisventas-v2/facturacion/docs/fuentes/AjustesValidacionesCPEv20261125.xlsx"
+    ],
+    "licencia": "Información pública de SUNAT",
+    "archivos": {
+      "tipos-documento-identidad.csv": {
+        "filas": 13,
+        "sha256": "e4fc40235eb3a56d54c3c443852f34b6911b0b78a90b19752737d3a2c3ab5b0b"
+      }
+    }
+  }
+}
