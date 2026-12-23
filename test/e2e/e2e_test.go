@@ -1,19 +1,22 @@
 //go:build e2e
 
-// Prueba de punta a punta contra el stack local (task e2e, 05-clientes
-// T3): Traefik (HTTPS, ForwardAuth con authz) → servicio (JWT validado otra
-// vez) y BD migrada con los catálogos. La e2e funcional (categoría,
-// unidad, producto y búsqueda por GraphQL) llega en T9.
+// Prueba de punta a punta contra el stack local (task e2e, 05-clientes T4):
+// Traefik (HTTPS, ForwardAuth con authz) → servicio (JWT validado otra vez) →
+// BD, outbox y NATS. La e2e completa (condición SUNAT con el simulador y
+// búsqueda por GraphQL) llega en T9.
 //
 // Requiere `task up:clientes` en ../plataforma y la semilla de usuarios
 // sintéticos (en ../identidad: `task k6 -- semilla.js`). Lee del entorno (el
 // Taskfile carga ../plataforma/.env): SV_DOMINIO, SV_HTTPS_PORT, SV_PG_PORT,
-// SV_PG_CLIENTES_APP_PASSWORD, SV_IDP_ADMIN_USER y SV_IDP_ADMIN_PASSWORD.
+// SV_PG_CLIENTES_APP_PASSWORD, SV_PG_CLIENTES_OWNER_PASSWORD, SV_IDP_ADMIN_USER y SV_IDP_ADMIN_PASSWORD.
 package e2e_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sygns13/sisventas-v2-libs-go/auth/testkit/kc"
@@ -124,11 +128,17 @@ func TestE2E(t *testing.T) {
 	}
 
 	// 2. Token real (vendedor de la empresa A): pasa el borde y el servicio valida
-	// el JWT; sin endpoints todavía, 404 RFC 9457 del propio servicio.
+	// el JWT. No hay lecturas por REST: 405 RFC 9457 del propio servicio.
 	idp := kc.Nuevo(t, "https://auth."+dominio+"/realms/sisventas", c)
-	r := pedir(t, c, http.MethodGet, base, map[string]string{"Authorization": "Bearer " + idp.Token(t, kc.VendA)}, "")
-	if r.estado != http.StatusNotFound || r.cab.Get("Content-Type") != "application/problem+json" {
-		t.Fatalf("GET con token = %d %s, se esperaba 404 del servicio", r.estado, r.cuerpo)
+	aut := map[string]string{"Authorization": "Bearer " + idp.Token(t, kc.VendA), "Content-Type": "application/json"}
+	con := func(k, v string) map[string]string {
+		m := maps.Clone(aut)
+		m[k] = v
+		return m
+	}
+	r := pedir(t, c, http.MethodGet, base, aut, "")
+	if r.estado != http.StatusMethodNotAllowed || r.cab.Get("Content-Type") != "application/problem+json" {
+		t.Fatalf("GET con token = %d %s, se esperaba 405 del servicio", r.estado, r.cuerpo)
 	}
 
 	// 3. BD del stack migrada: catálogos con los conteos esperados (rol _app).
@@ -140,5 +150,68 @@ func TestE2E(t *testing.T) {
 		if err := app.QueryRow(t.Context(), "SELECT count(*) FROM "+tabla).Scan(&n); err != nil || n != esperado {
 			t.Errorf("%s: %d filas (se esperan %d), err=%v", tabla, n, esperado, err)
 		}
+	}
+
+	// 4. Alta, documento repetido, RUC inválido, modificación y desactivación.
+	numero := "E2E" + strings.ToUpper(uuid.NewString()[:8]) // pasaporte: hasta 12, solo A-Z y 0-9
+	defer limpiar(t, numero)
+	cuerpo := func(tipo, numero, nombre string) string {
+		return fmt.Sprintf(`{"tipoDocumento":%q,"numeroDocumento":%q,"nombre":%q}`, tipo, numero, nombre)
+	}
+	r = pedir(t, c, http.MethodPost, base, con("Idempotency-Key", numero), cuerpo("7", numero, "Cliente e2e"))
+	var cli struct {
+		ID             string `json:"id"`
+		CondicionSunat string `json:"condicionSunat"`
+	}
+	if err := json.Unmarshal(r.cuerpo, &cli); err != nil || r.estado != http.StatusCreated || cli.CondicionSunat != "NO_APLICA" {
+		t.Fatalf("alta = %d %s", r.estado, r.cuerpo)
+	}
+	r = pedir(t, c, http.MethodPost, base, con("Idempotency-Key", numero+"-2"), cuerpo("7", strings.ToLower(numero), "Otro"))
+	if r.estado != http.StatusUnprocessableEntity || !strings.Contains(string(r.cuerpo), cli.ID) {
+		t.Fatalf("repetido = %d %s", r.estado, r.cuerpo)
+	}
+	r = pedir(t, c, http.MethodPost, base, con("Idempotency-Key", numero+"-3"), cuerpo("6", "20131312954", "Otro"))
+	if r.estado != http.StatusUnprocessableEntity {
+		t.Fatalf("RUC inválido = %d %s", r.estado, r.cuerpo)
+	}
+	r = pedir(t, c, http.MethodPut, base+"/"+cli.ID, con("If-Match", `"1"`), cuerpo("7", numero, "Cliente e2e 2"))
+	if r.estado != http.StatusOK || r.cab.Get("ETag") != `"2"` {
+		t.Fatalf("PUT = %d %q %s", r.estado, r.cab.Get("ETag"), r.cuerpo)
+	}
+	if r = pedir(t, c, http.MethodPost, base+"/"+cli.ID+"/desactivar", aut, ""); r.estado != http.StatusNoContent {
+		t.Fatalf("desactivar = %d %s", r.estado, r.cuerpo)
+	}
+
+	// 5. El relay publica los tres eventos en NATS.
+	relay := conectar(t, "relay")
+	for lim := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		var n int
+		if err := relay.QueryRow(t.Context(),
+			"SELECT count(*) FROM outbox WHERE payload->>'subject' = $1 AND publicado_en IS NOT NULL", cli.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 3 {
+			break
+		}
+		if time.Now().After(lim) {
+			t.Fatalf("%d eventos publicados, se esperaban 3", n)
+		}
+	}
+}
+
+// limpiar borra el cliente de la prueba con el rol _owner y el tenant A
+// fijado (RLS forzada también para él).
+func limpiar(t *testing.T, numero string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+	defer cancel()
+	err := pgx.BeginFunc(ctx, conectar(t, "owner"), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", kc.TenantA.String()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM clientes WHERE tenant_id = $1 AND numero_documento = $2", kc.TenantA, numero)
+		return err
+	})
+	if err != nil {
+		t.Errorf("limpiar: %v", err)
 	}
 }

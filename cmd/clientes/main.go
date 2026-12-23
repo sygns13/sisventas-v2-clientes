@@ -2,9 +2,8 @@
 //
 // Wiring: config → obs → verificador JWT (libs-go/auth, JWKS del IdP) →
 // migraciones (rol _owner: esquema + catálogo 06) → pools _app y _relay →
-// conexión NATS del relay → HTTP + relay del outbox, hasta SIGINT/SIGTERM.
-// Los consumidores (EmpresaRegistrada, T4; SaldoClienteActualizado, T5) y su
-// segunda conexión NATS (R86) llegan en T4.
+// conexiones NATS del relay y de los consumidores (R86) → HTTP + relay del
+// outbox + consumidor de Organización, hasta SIGINT/SIGTERM.
 //
 //	clientes          sirve
 //	clientes salud    GET /health/ready local (healthcheck del contenedor distroless)
@@ -32,6 +31,9 @@ import (
 	"github.com/sygns13/sisventas-v2-libs-go/obs"
 
 	httpapi "github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/http"
+	natsapi "github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/nats"
+	"github.com/sygns13/sisventas-v2-clientes/internal/adaptadores/pg"
+	"github.com/sygns13/sisventas-v2-clientes/internal/aplicacion"
 	"github.com/sygns13/sisventas-v2-clientes/internal/permisos"
 	"github.com/sygns13/sisventas-v2-clientes/migrations"
 )
@@ -115,11 +117,17 @@ func run() error {
 		return err
 	}
 	defer func() { _ = ncRelay.Drain() }()
+	ncCons, jsCons, err := eventos.Connect(nombre+"-consumidores", cfg.NATS)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ncCons.Drain() }()
 
 	cfg.HTTP.Checks = []httpx.Check{datos.Check(poolApp), eventos.Check(ncRelay), auth.Check(verificador)}
 	srv := httpx.NewServer(cfg.HTTP, httpapi.Rutas(httpapi.Opciones{
 		Autenticacion: auth.HTTPMiddleware(verificador),
 		Idempotencia:  idem.Middleware(poolApp, idem.Opciones{}),
+		Clientes:      aplicacion.NuevoServicio(pg.NuevoRepositorio(poolApp)),
 	}))
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -128,6 +136,7 @@ func run() error {
 		return httpx.Run(gctx, srv, cfg.ApagadoGracia)
 	})
 	g.Go(func() error { return eventos.RunRelay(gctx, poolRelay, jsRelay, eventos.RelayOpts{}) })
+	g.Go(func() error { return natsapi.ConsumirOrganizacion(gctx, jsCons, poolApp) })
 	return g.Wait()
 }
 

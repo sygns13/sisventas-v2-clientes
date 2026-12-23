@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ClientesSnapshot v1",
+  "description": "Página de la instantánea del tenant para reconstruir réplicas (SolicitarSnapshots o migración; ADR-015 §7). Nunca dispara efectos de negocio. Para descartar datos antiguos se compara la version de cada cliente. Subject NATS: sv.clientes.clientes_snapshot.v1. Productor: clientes. Sobre subject = snapshotId; aggregateversion = pagina (05-clientes design §4).",
+  "allOf": [
+    {
+      "$ref": "../_comun/sobre.v1.schema.json"
+    }
+  ],
+  "properties": {
+    "source": {
+      "const": "/sisventas/clientes"
+    },
+    "type": {
+      "const": "pe.sisventas.clientes.ClientesSnapshot.v1"
+    },
+    "data": {
+      "$ref": "../_tipos/clientes.v1.schema.json#/$defs/PaginaSnapshot"
+    }
+  }
+}
